@@ -1,0 +1,128 @@
+@charset "UTF-8";
+
+html {
+    height: 100%;
+}
+
+body {
+    height: 100%;
+    background-color: transparent;
+    margin: 0px;
+    padding: 0px;
+    font-family: 'RocknRoll One', sans-serif;
+    color: rgb(170, 221, 255);
+    font-size: 2px;
+    color: #fff;
+}
+
+.background {
+    height: 100%;
+    background-color: var(--bg-background);
+    background-size: 100% 100%;
+    background-position: left top;
+    background-repeat: no-repeat;
+    margin: 0;
+    padding: 0;
+    padding-top: 30px;
+    padding-left: 30px;
+}
+
+tr :nth-child(2) {
+    height: 30px;
+}
+
+table#disp {
+    border-spacing: 20px 8px;
+}
+
+.top {
+    display: flex;
+    align-items: center;
+    gap: 25px;
+}
+
+.grid-keys {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    align-items: center;
+}
+
+.keys-row {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+}
+
+.btn {
+    background: var(--bg-keys-off);
+    vertical-align: middle;
+    border: var(--border-common);
+    font-size: 26px;
+    text-align: center;
+    color: var(--color-release-eachkey);
+    width: 80px;
+    height: 120px;
+    line-height: 1px;
+    text-shadow: 1px 1px 0 #000,
+        -1px 1px 0 #000,
+        1px -1px 0 #000,
+        -1px -1px 0 #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    outline-offset: var(--outline-release-offset);
+}
+
+table.info {
+    text-align: left;
+    font-size: 32px;
+    padding-top: 20px;
+    padding-left: 0;
+    border-spacing: 0 0;
+    line-height: 2px;
+    text-shadow: 2px 2px 0 #000,
+        -2px 2px 0 #000,
+        2px -2px 0 #000,
+        -2px -2px 0 #000;
+}
+
+table.info td:nth-child(2) {
+    text-align: right;
+    padding-right: 4px;
+}
+
+table.info td:nth-child(4) {
+    padding-right: 40px;
+}
+
+warning {
+    font-size: 120px;
+    color: red;
+}
+
+release {
+    display: inline-block;
+    width: 5ch;
+    font-size: var(--font-size-release-total);
+    color: var(--color-release-total);
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+density {
+    display: inline-block;
+    width: 5ch;
+    font-size: var(--font-size-density);
+    color: var(--color-density);
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+notes {
+    font-size: var(--font-size-notes);
+    color: var(--color-notes);
+    font-variant-numeric: tabular-nums;
+}

@@ -64,6 +64,16 @@ class HtmlCatalogTest(unittest.TestCase):
         self.assertEqual(default_query.queryItemValue("show_when_idle"), "1")
         self.assertEqual(play_only_query.queryItemValue("show_when_idle"), "0")
 
+    def test_whole_layout_url_defaults_to_no_oiv(self):
+        view = next(view for view in HTML_VIEWS if view.filename == "whole_layout.html")
+        default_query = QUrlQuery(build_obs_source_url(view, 8768))
+        one_player_query = QUrlQuery(
+            build_obs_source_url(view, 8768, oiv_layout="1p")
+        )
+
+        self.assertEqual(default_query.queryItemValue("oiv"), "none")
+        self.assertEqual(one_player_query.queryItemValue("oiv"), "1p")
+
     def test_catalog_files_and_thumbnails_exist(self):
         template_dir = Path(__file__).resolve().parents[1] / "template"
         for view in HTML_VIEWS:
@@ -73,6 +83,21 @@ class HtmlCatalogTest(unittest.TestCase):
                 if view.thumbnail_filename:
                     self.assertIsNotNone(preview_path)
                     self.assertTrue(preview_path.is_file())
+
+        oiv_files = (
+            "iidx_1p_color.html",
+            "iidx_2p_color.html",
+            "property.css",
+            "statistics_panel.css",
+            "statistics_panel.js",
+            "iidx.css",
+            "scratch.css",
+            "iidx_color.css",
+            "websocket.css",
+            "DSEG14Classic-Bold.woff2",
+        )
+        for filename in oiv_files:
+            self.assertTrue((template_dir / "oiv" / filename).is_file(), filename)
 
     def test_template_port_defaults_and_round_trips(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -127,6 +152,71 @@ class HtmlCatalogTest(unittest.TestCase):
             QUrlQuery(updated_url).queryItemValue("show_when_idle"),
             "0",
         )
+
+    def test_whole_layout_card_switches_oiv_query(self):
+        window = HtmlCatalogWindow(8768)
+        self.addCleanup(window.deleteLater)
+        card = next(
+            card for card in window.cards if card.view.filename == "whole_layout.html"
+        )
+
+        self.assertTrue(card.oiv_none_radio.isChecked())
+        self.assertEqual(
+            QUrlQuery(card.drag_label.source_url).queryItemValue("oiv"),
+            "none",
+        )
+        card.oiv_1p_radio.setChecked(True)
+        self.assertEqual(
+            QUrlQuery(card.drag_label.source_url).queryItemValue("oiv"),
+            "1p",
+        )
+        card.oiv_2p_radio.setChecked(True)
+        self.assertEqual(
+            QUrlQuery(card.drag_label.source_url).queryItemValue("oiv"),
+            "2p",
+        )
+        card.set_server(9876, True)
+        self.assertEqual(card.drag_label.source_url.port(), 9876)
+        self.assertEqual(
+            QUrlQuery(card.drag_label.source_url).queryItemValue("oiv"),
+            "2p",
+        )
+
+    def test_whole_layout_embeds_fixed_graph_oiv_views(self):
+        template_dir = Path(__file__).resolve().parents[1] / "template"
+        source = (template_dir / "whole_layout.html").read_text(encoding="utf-8")
+
+        self.assertIn("parameters.get('oiv')", source)
+        self.assertIn("iidx_${mode}_color.html?stats-view=graph", source)
+        self.assertIn("setupScaledIframe('oiv-iframe', 'oiv-area', 580, 370", source)
+        self.assertIn(
+            '<div class="lower-section">\n            <div class="bottom-section">',
+            source,
+        )
+        self.assertIn(
+            '<div class="oiv-slot">\n                <div class="oiv-area" id="oiv-area">',
+            source,
+        )
+        oiv_slot_css = source[
+            source.index(".oiv-slot {"):
+            source.index(".oiv-area {")
+        ]
+        self.assertIn("padding: 0;", oiv_slot_css)
+        oiv_area_css = source[
+            source.index(".oiv-area {"):
+            source.index(".oiv-area.active")
+        ]
+        self.assertNotIn("border:", oiv_area_css)
+        self.assertNotIn("border-radius:", oiv_area_css)
+        comment_section = source[
+            source.index('<div class="comment-area">'):
+            source.index('<!-- 下段 -->')
+        ]
+        self.assertNotIn('id="oiv-area"', comment_section)
+        oiv_color_css = (template_dir / "oiv" / "iidx_color.css").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("padding-top: 8px", oiv_color_css)
 
     def test_rejected_port_keeps_current_server(self):
         window = HtmlCatalogWindow(

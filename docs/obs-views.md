@@ -69,6 +69,11 @@ body { background-color: rgba(0, 0, 0, 0.0); margin: 0px auto; overflow: hidden;
 `whole_layout.html` は、時計・オプション・ライバル・履歴・グラフなどをまとめた1920×1080のビューです。
 右側の空き枠は透過されるので、OBSでこのブラウザソースより下にゲーム映像などを置いて重ねられます。
 
+Otoge Input Viewerを同じPCで起動している場合は、HTMLカタログの配信画面レイアウトで
+`OIV: なし／1P／2P`を選択できます。1P・2Pは色付き鍵盤レイアウトで、画面右下の余白へ表示されます。
+統計情報はリリース・密度グラフと打鍵数を表示する形式で固定され、OIVの標準WebSocketポート8765へ接続します。
+OIVを表示しない場合は`なし`を選択してください。
+
 ![配信画面風ビューの表示例](images/wiki/view-whole-layout.png)
 
 ```css

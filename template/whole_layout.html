@@ -299,6 +299,15 @@
             height: 100%;
         }
 
+        .lower-section {
+            width: 100%;
+            flex: 1;
+            display: flex;
+            flex-direction: row;
+            min-height: 0;
+            background: var(--color-bg);
+        }
+
         /* 区切り線 - #003背景 */
         .section-divider {
             height: 2px;
@@ -309,8 +318,7 @@
 
         /* 下段全体 - #003背景 */
         .bottom-section {
-            width: var(--game-width);
-            flex: 1;
+            flex: 0 0 var(--game-width);
             display: flex;
             flex-direction: row;
             background-color: var(--color-bg);
@@ -318,6 +326,31 @@
             gap: 20px;
             align-items: stretch;
             min-height: 0;
+        }
+
+        .oiv-slot {
+            flex: 1;
+            min-width: 0;
+            min-height: 0;
+            padding: 0;
+            background: var(--color-bg);
+        }
+
+        .oiv-area {
+            display: none;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            position: relative;
+            background: #000;
+        }
+
+        .oiv-area.active {
+            display: block;
+        }
+
+        .oiv-area iframe {
+            background: transparent;
         }
 
         .bottom-today {
@@ -442,31 +475,38 @@
         </div>
         
         <!-- 下段 -->
-        <div class="bottom-section">
-            <!-- today_result -->
-            <div class="bottom-today" id="scaled-container-1">
-                <iframe class="scaled-iframe" id="scaled-iframe-1" src="./today_result.html" scrolling="no"></iframe>
-                <div class="placeholder" id="placeholder-1">
-                    <div>today_result</div>
-                    <small>今日のプレイ履歴</small>
+        <div class="lower-section">
+            <div class="bottom-section">
+                <!-- today_result -->
+                <div class="bottom-today" id="scaled-container-1">
+                    <iframe class="scaled-iframe" id="scaled-iframe-1" src="./today_result.html" scrolling="no"></iframe>
+                    <div class="placeholder" id="placeholder-1">
+                        <div>today_result</div>
+                        <small>今日のプレイ履歴</small>
+                    </div>
+                </div>
+
+                <!-- history_cursong -->
+                <div class="bottom-history" id="scaled-container-history">
+                    <iframe class="scaled-iframe" id="scaled-iframe-history" src="./history_cursong.html" scrolling="no"></iframe>
+                    <div class="placeholder" id="placeholder-history">
+                        <div>history_cursong</div>
+                        <small>現在プレイ中の曲情報</small>
+                    </div>
+                </div>
+
+                <!-- graph -->
+                <div class="bottom-graph" id="scaled-container-graph">
+                    <iframe class="scaled-iframe" id="scaled-iframe-graph" src="./graph.html" scrolling="no"></iframe>
+                    <div class="placeholder" id="placeholder-graph">
+                        <div>graph</div>
+                        <small>今日の判定統計</small>
+                    </div>
                 </div>
             </div>
-            
-            <!-- history_cursong -->
-            <div class="bottom-history" id="scaled-container-history">
-                <iframe class="scaled-iframe" id="scaled-iframe-history" src="./history_cursong.html" scrolling="no"></iframe>
-                <div class="placeholder" id="placeholder-history">
-                    <div>history_cursong</div>
-                    <small>現在プレイ中の曲情報</small>
-                </div>
-            </div>
-            
-            <!-- graph -->
-            <div class="bottom-graph" id="scaled-container-graph">
-                <iframe class="scaled-iframe" id="scaled-iframe-graph" src="./graph.html" scrolling="no"></iframe>
-                <div class="placeholder" id="placeholder-graph">
-                    <div>graph</div>
-                    <small>今日の判定統計</small>
+            <div class="oiv-slot">
+                <div class="oiv-area" id="oiv-area">
+                    <iframe class="scaled-iframe" id="oiv-iframe" scrolling="no"></iframe>
                 </div>
             </div>
         </div>
@@ -554,11 +594,24 @@
 
         function syncWebSocketIframeParams() {
             document.querySelectorAll('iframe').forEach(function(iframe) {
+                if (iframe.id === 'oiv-iframe' || !iframe.getAttribute('src')) return;
                 const nextSrc = withWebSocketParams(iframe.getAttribute('src') || iframe.src);
                 if (iframe.src !== nextSrc) {
                     iframe.src = nextSrc;
                 }
             });
+        }
+
+        function setupOivView() {
+            const parameters = new URLSearchParams(window.location.search);
+            const mode = parameters.get('oiv');
+            if (mode !== '1p' && mode !== '2p') return;
+
+            const container = document.getElementById('oiv-area');
+            const iframe = document.getElementById('oiv-iframe');
+            container.classList.add('active');
+            setupScaledIframe('oiv-iframe', 'oiv-area', 580, 370, 'fit');
+            iframe.src = `./oiv/iidx_${mode}_color.html?stats-view=graph`;
         }
 
         // スケーリング機能（修正版：正確な中央配置対応）
@@ -669,6 +722,7 @@
 
         // iframe制御とスケーリング設定
         $(function(){
+            setupOivView();
             syncWebSocketIframeParams();
             setInterval(syncWebSocketIframeParams, 1000);
 

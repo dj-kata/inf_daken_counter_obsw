@@ -35,6 +35,7 @@ class HtmlView:
     height: int
     thumbnail_filename: str | None = None
     idle_display_options: bool = False
+    oiv_layout_options: bool = False
 
     @property
     def source_name(self) -> str:
@@ -52,7 +53,7 @@ HTML_VIEWS = (
     HtmlView(
         "whole_layout.html", "配信画面レイアウト", "Streaming layout",
         "時計・履歴・グラフなどをまとめて表示", "Combined clock, history, graph, and more",
-        1920, 1080, "view-whole-layout.png",
+        1920, 1080, "view-whole-layout.png", oiv_layout_options=True,
     ),
     HtmlView(
         "history_cursong.html", "現在の曲のプレー履歴", "Current song history",
@@ -117,6 +118,7 @@ def build_obs_source_url(
     view: HtmlView,
     server_port: int,
     show_when_idle: bool = True,
+    oiv_layout: str = "none",
 ) -> QUrl:
     """OBSのURLドロップが解釈するソース名とサイズを付ける。"""
     source_url = QUrl(f"http://127.0.0.1:{server_port}/template/{view.filename}")
@@ -126,6 +128,9 @@ def build_obs_source_url(
     query.addQueryItem("layer-height", str(view.height))
     if view.idle_display_options:
         query.addQueryItem("show_when_idle", "1" if show_when_idle else "0")
+    if view.oiv_layout_options:
+        normalized_oiv_layout = oiv_layout if oiv_layout in ("1p", "2p") else "none"
+        query.addQueryItem("oiv", normalized_oiv_layout)
     source_url.setQuery(query)
     return source_url
 
@@ -216,6 +221,7 @@ class HtmlViewCard(QFrame):
         self.view = view
         self.server_port = server_port
         self.show_when_idle = True
+        self.oiv_layout = "none"
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setStyleSheet(
             "QFrame { border: 1px solid #555; border-radius: 8px; background: #252525; }"
@@ -277,6 +283,28 @@ class HtmlViewCard(QFrame):
             options_layout.addStretch()
             layout.addWidget(options)
 
+        if view.oiv_layout_options:
+            options = QWidget()
+            options_layout = QHBoxLayout(options)
+            options_layout.setContentsMargins(0, 0, 0, 0)
+            options_layout.setSpacing(12)
+            options_layout.addWidget(QLabel("OIV:"))
+            self.oiv_none_radio = QRadioButton(
+                "None" if language == "en" else "なし"
+            )
+            self.oiv_1p_radio = QRadioButton("1P")
+            self.oiv_2p_radio = QRadioButton("2P")
+            self.oiv_none_radio.setChecked(True)
+            self.oiv_button_group = QButtonGroup(self)
+            self.oiv_button_group.addButton(self.oiv_none_radio)
+            self.oiv_button_group.addButton(self.oiv_1p_radio)
+            self.oiv_button_group.addButton(self.oiv_2p_radio)
+            options_layout.addWidget(self.oiv_none_radio)
+            options_layout.addWidget(self.oiv_1p_radio)
+            options_layout.addWidget(self.oiv_2p_radio)
+            options_layout.addStretch()
+            layout.addWidget(options)
+
         size_prefix = "Recommended size" if language == "en" else "推奨サイズ"
         size_label = QLabel(f"{size_prefix}: {view.width} × {view.height}")
         size_label.setStyleSheet("color: #a9cfff;")
@@ -285,7 +313,12 @@ class HtmlViewCard(QFrame):
         drag_text = "Drag here to OBS" if language == "en" else "ここをOBSへD&D"
         self.drag_label = HtmlDragLabel(
             drag_text,
-            build_obs_source_url(view, server_port, self.show_when_idle),
+            build_obs_source_url(
+                view,
+                server_port,
+                self.show_when_idle,
+                self.oiv_layout,
+            ),
             pixmap,
             self,
         )
@@ -300,6 +333,10 @@ class HtmlViewCard(QFrame):
 
         if view.idle_display_options:
             self.always_radio.toggled.connect(self.update_source)
+        if view.oiv_layout_options:
+            self.oiv_none_radio.toggled.connect(self.update_source)
+            self.oiv_1p_radio.toggled.connect(self.update_source)
+            self.oiv_2p_radio.toggled.connect(self.update_source)
 
     def set_server(self, server_port: int, running: bool):
         self.server_port = server_port
@@ -309,11 +346,19 @@ class HtmlViewCard(QFrame):
     def update_source(self, *_):
         if self.view.idle_display_options:
             self.show_when_idle = self.always_radio.isChecked()
+        if self.view.oiv_layout_options:
+            if self.oiv_1p_radio.isChecked():
+                self.oiv_layout = "1p"
+            elif self.oiv_2p_radio.isChecked():
+                self.oiv_layout = "2p"
+            else:
+                self.oiv_layout = "none"
         self.drag_label.set_source(
             build_obs_source_url(
                 self.view,
                 self.server_port,
                 self.show_when_idle,
+                self.oiv_layout,
             )
         )
 

@@ -1,0 +1,68 @@
+@charset "UTF-8";
+:root {
+    /* WebSocketのhost */
+    --host:"localhost";
+    /* WebSocketポート番号。処理タイミングの兼ね合いでこちらはアプリ側から変更する仕様 */
+    --port:8765;
+    /* HTMLビュー全体と統計パネルで共通使用する背景色 */
+    --bg-background: rgba(0,0,0,0.8);
+    /* 鍵盤やスクラッチなどで使う共通の枠線 */
+    --border-common: #ccc solid 4px;
+    /* 鍵盤ごとリリース速度表示のon/off (0:off, 1:on) */
+    --disp-release-eachkey:1;
+    /* リリース速度表示(鍵盤ごと)の色 */
+    --color-release-eachkey: #aaa;
+    /* リリース速度表示(total)の色 */
+    --color-release-total: #dff;
+    /* 密度表示の色 */
+    --color-density: #dff;
+    /* ノーツ数表示の色 */
+    --color-notes: #fee;
+    /* リリース速度表示(鍵盤ごと)のフォントサイズ */
+    --font-size-release-eachkey: 32px;
+    /* リリース速度表示(total)のフォントサイズ */
+    --font-size-release-total: 32px;
+    /* 密度表示のフォントサイズ */
+    --font-size-density: 32px;
+    /* ノーツ数表示のフォントサイズ */
+    --font-size-notes: 32px;
+    /* 鍵盤を押していないときの背景色 */
+    --bg-keys-off: rgba(0,0,0, 0.98);
+    /* スクラッチを回していないときの背景色 */
+    --bg-scratch-off: rgba(0,0,0, 0.98);
+    /* 皿外側領域の色0 */
+    --bg-outer-scratch0: rgba(112,112,112, 0.98);
+    /* 皿外側領域の色1 */
+    --bg-outer-scratch1: rgba(160,160,160, 0.98);
+    /* 鍵盤を押した時のエフェクトで使う内側の色 */
+    --bg-on-inner: rgba(255,255,255, 0.98);
+    /* 鍵盤を押した時のエフェクトで使うメインの色 */
+    --bg-on-main: rgba(170, 221, 255, 0.98);
+    /* 鍵盤を押した時のエフェクトで使うサブの色(SDVXのFXとか右つまみとかで使用) */
+    --bg-on-sub: rgba(255,34,120,0.98);
+    /* 1なら左皿をLR2モードにする */
+    --scratch-left-lr2-mode: 0;
+    /* 1なら右皿をLR2モードにする */
+    --scratch-right-lr2-mode: 0;
+    /* 鍵盤に表示するリリース値を整数に丸める */
+    --release-eachkey-int: 0;
+
+    /* ***鍵盤ごとの個別リリース関連設定*** */
+    /* リリース値小～中の境界値 */
+    --threshold-release-low: 65.0;
+    /* リリース値中～大の境界値 */
+    --threshold-release-high: 80.0;
+    /* 鍵盤の枠線の幅(0なら非表示) */
+    --outline-release-width: 0px;
+    /* 鍵盤の枠線のオフセット(widthと同じ幅で負の値にするとよい) */
+    --outline-release-offset: -8px;
+    /* リリース値小の場合の色 */
+    --outline-release-low: #5fa solid var(--outline-release-width); /*アウトラインの色*/
+    --color-release-eachkey-low: #aaa; /*文字色*/
+    /* リリース値中の場合の色 */
+    --outline-release-mid: #ffa solid var(--outline-release-width); /*アウトラインの色*/
+    --color-release-eachkey-mid: #aaa; /*文字色*/
+    /* リリース値大の場合の色 */
+    --outline-release-high: #f22 solid var(--outline-release-width); /*アウトラインの色*/
+    --color-release-eachkey-high: #aaa; /*文字色*/
+}
