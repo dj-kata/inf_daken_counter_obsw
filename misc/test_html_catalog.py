@@ -95,6 +95,8 @@ class HtmlCatalogTest(unittest.TestCase):
             "iidx_color.css",
             "websocket.css",
             "DSEG14Classic-Bold.woff2",
+            "iidx_1p_color_graph.png",
+            "iidx_2p_color_graph.png",
         )
         for filename in oiv_files:
             self.assertTrue((template_dir / "oiv" / filename).is_file(), filename)
@@ -194,6 +196,28 @@ class HtmlCatalogTest(unittest.TestCase):
         self.assertIn("background: #164a78", style)
         self.assertIn("border-color: #65b5ff", style)
         self.assertIn("QRadioButton::indicator:checked", style)
+
+    def test_whole_layout_preview_follows_oiv_selection(self):
+        window = HtmlCatalogWindow(8768)
+        self.addCleanup(window.deleteLater)
+        card = next(
+            card for card in window.cards if card.view.filename == "whole_layout.html"
+        )
+
+        no_oiv = card.preview_pixmap.toImage()
+        card.oiv_1p_radio.setChecked(True)
+        one_player = card.preview_pixmap.toImage()
+        card.oiv_2p_radio.setChecked(True)
+        two_player = card.preview_pixmap.toImage()
+        card.oiv_none_radio.setChecked(True)
+
+        self.assertNotEqual(no_oiv, one_player)
+        self.assertNotEqual(one_player, two_player)
+        self.assertEqual(card.preview_pixmap.toImage(), no_oiv)
+        self.assertEqual(
+            card.drag_label.drag_pixmap.toImage(),
+            card.preview_pixmap.toImage(),
+        )
 
     def test_whole_layout_embeds_fixed_graph_oiv_views(self):
         template_dir = Path(__file__).resolve().parents[1] / "template"

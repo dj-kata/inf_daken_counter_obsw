@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 from PySide6.QtCore import QMimeData, QPoint, QSize, Qt, QUrl, QUrlQuery
-from PySide6.QtGui import QDrag, QMouseEvent, QPixmap
+from PySide6.QtGui import QDrag, QMouseEvent, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -219,6 +219,7 @@ class HtmlViewCard(QFrame):
     ):
         super().__init__(parent)
         self.view = view
+        self.template_dir = template_dir
         self.server_port = server_port
         self.show_when_idle = True
         self.oiv_layout = "none"
@@ -252,21 +253,14 @@ class HtmlViewCard(QFrame):
         preview_path = thumbnail_path(view, template_dir)
         if preview_path is not None:
             pixmap = QPixmap(str(preview_path))
-        thumbnail = QLabel()
-        thumbnail.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        thumbnail.setFixedSize(400, 220)
-        thumbnail.setStyleSheet("background: #111; border-radius: 5px;")
-        if pixmap.isNull():
-            thumbnail.setText(view.filename)
-        else:
-            thumbnail.setPixmap(
-                pixmap.scaled(
-                    thumbnail.size(),
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-            )
-        layout.addWidget(thumbnail)
+        self.base_preview_pixmap = pixmap
+        self.preview_pixmap = pixmap
+        self.thumbnail = QLabel()
+        self.thumbnail.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.thumbnail.setFixedSize(400, 220)
+        self.thumbnail.setStyleSheet("background: #111; border-radius: 5px;")
+        self.update_preview()
+        layout.addWidget(self.thumbnail)
 
         title = QLabel(view.title(language))
         title.setStyleSheet("font-size: 16px; font-weight: bold;")
@@ -334,7 +328,7 @@ class HtmlViewCard(QFrame):
                 self.show_when_idle,
                 self.oiv_layout,
             ),
-            pixmap,
+            self.preview_pixmap,
             self,
         )
         tooltip = (
@@ -358,6 +352,48 @@ class HtmlViewCard(QFrame):
         self.update_source()
         self.drag_label.set_available(running)
 
+    def update_preview(self):
+        if self.base_preview_pixmap.isNull():
+            self.preview_pixmap = QPixmap()
+            self.thumbnail.setText(self.view.filename)
+            return
+
+        preview = QPixmap(self.base_preview_pixmap)
+        if self.view.oiv_layout_options and self.oiv_layout in ("1p", "2p"):
+            oiv_preview_path = (
+                self.template_dir
+                / "oiv"
+                / f"iidx_{self.oiv_layout}_color_graph.png"
+            )
+            oiv_preview = QPixmap(str(oiv_preview_path))
+            if not oiv_preview.isNull():
+                left = round(preview.width() * 0.84)
+                top = round(preview.width() * 0.84 * 9 / 16)
+                available_width = max(0, preview.width() - left)
+                available_height = max(0, preview.height() - top)
+                scaled_oiv = oiv_preview.scaled(
+                    QSize(available_width, available_height),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                x = left + (available_width - scaled_oiv.width()) // 2
+                y = top + (available_height - scaled_oiv.height()) // 2
+                painter = QPainter(preview)
+                painter.drawPixmap(x, y, scaled_oiv)
+                painter.end()
+
+        self.preview_pixmap = preview
+        self.thumbnail.clear()
+        self.thumbnail.setPixmap(
+            preview.scaled(
+                self.thumbnail.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+        if hasattr(self, "drag_label"):
+            self.drag_label.drag_pixmap = preview
+
     def update_source(self, *_):
         if self.view.idle_display_options:
             self.show_when_idle = self.always_radio.isChecked()
@@ -368,6 +404,7 @@ class HtmlViewCard(QFrame):
                 self.oiv_layout = "2p"
             else:
                 self.oiv_layout = "none"
+            self.update_preview()
         self.drag_label.set_source(
             build_obs_source_url(
                 self.view,
