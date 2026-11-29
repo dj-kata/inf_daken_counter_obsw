@@ -77,6 +77,34 @@ class DatabaseQueryTests(unittest.TestCase):
         self.assertEqual(only_best.best_score, 1900)
         self.assertEqual(only_best.min_bp, 20)
 
+    def test_best_last_played_uses_newer_official_csv_date(self):
+        played_at = int(datetime.datetime(2026, 11, 28, 12, 0).timestamp())
+        imported_at = int(datetime.datetime(2026, 11, 29, 12, 0).timestamp())
+        played = self._score("TEST SONG", 1900, 20, played_at)
+        official = OneResult(
+            title="TEST SONG",
+            play_style=play_style.sp,
+            difficulty=difficulty.another,
+            lamp=clear_lamp.hard,
+            timestamp=0,
+            playspeed=None,
+            option=self._option(),
+            detect_mode=detect_mode.select,
+            score=1900,
+            bp=20,
+            notes=1000,
+            dead=False,
+            registered_at=imported_at,
+        )
+        self.database.results = [played, official]
+        self.database.save()
+
+        best = next(iter(self.database.get_all_best_results().values()))
+
+        self.assertEqual(best.last_result.detect_mode, detect_mode.select)
+        self.assertEqual(best.last_result.registered_at, imported_at)
+        self.assertEqual(best.last_play_date, "2026-11-29 12:00")
+
     def test_period_statistics_are_queried_from_sqlite(self):
         played_at = int(datetime.datetime(2024, 1, 15, 12, 0).timestamp())
         play = OneResult(

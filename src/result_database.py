@@ -1071,7 +1071,19 @@ class ResultDatabase:
                         best.best_lamp_result.option = result.option
 
             # 最終プレー日更新
-            if not best.last_result or result.timestamp > best.last_result.timestamp:
+            result_last_played_at = max(
+                result.timestamp or 0,
+                getattr(result, "registered_at", None) or 0,
+            )
+            best_last_played_at = (
+                max(
+                    best.last_result.timestamp or 0,
+                    getattr(best.last_result, "registered_at", None) or 0,
+                )
+                if best.last_result
+                else 0
+            )
+            if not best.last_result or result_last_played_at > best_last_played_at:
                 best.last_result = result
 
             # ノーツ数を埋めておく

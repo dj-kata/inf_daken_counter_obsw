@@ -1,12 +1,33 @@
 """Run: .codex-venv/bin/python -B -m unittest misc.test_score_viewer_release"""
 
+import datetime
 import unittest
 
-from src.classes import average_release
+from src.classes import average_release, clear_lamp, detect_mode, difficulty, play_style
+from src.result import OneBestData, OneResult, PlayOption
 from src.score_viewer import format_average_release
 
 
 class ScoreViewerReleaseTests(unittest.TestCase):
+    def test_last_played_uses_newer_official_csv_date(self):
+        imported_at = int(datetime.datetime(2026, 11, 29, 12, 34).timestamp())
+        best = OneBestData()
+        best.last_result = OneResult(
+            title="TEST SONG",
+            play_style=play_style.sp,
+            difficulty=difficulty.another,
+            lamp=clear_lamp.hard,
+            timestamp=int(datetime.datetime(2026, 11, 28, 12, 34).timestamp()),
+            playspeed=None,
+            option=PlayOption(),
+            detect_mode=detect_mode.select,
+            score=1800,
+            bp=20,
+            registered_at=imported_at,
+        )
+
+        self.assertEqual(best.last_play_date, "2026-11-29 12:34")
+
     def test_formats_summary_and_ten_second_timeline(self):
         summary, detail = format_average_release(
             average_release([25.0, 40.0, None], interval_seconds=10.0)

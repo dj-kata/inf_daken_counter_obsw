@@ -713,7 +713,14 @@ class OneBestData:
     def last_play_date(self) -> str:
         """最終プレー日"""
         if self.last_result:
-            return datetime.datetime.fromtimestamp(self.last_result.timestamp).strftime('%Y-%m-%d %H:%M')
+            timestamp = max(
+                self.last_result.timestamp or 0,
+                getattr(self.last_result, "registered_at", None) or 0,
+            )
+            if timestamp:
+                return datetime.datetime.fromtimestamp(timestamp).strftime(
+                    '%Y-%m-%d %H:%M'
+                )
         return ""
     
     @property
