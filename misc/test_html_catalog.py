@@ -182,6 +182,19 @@ class HtmlCatalogTest(unittest.TestCase):
             "2p",
         )
 
+    def test_catalog_radio_selection_has_distinct_checked_style(self):
+        window = HtmlCatalogWindow(8768)
+        self.addCleanup(window.deleteLater)
+        card = next(
+            card for card in window.cards if card.view.filename == "whole_layout.html"
+        )
+
+        style = card.styleSheet()
+        self.assertIn("QRadioButton:checked", style)
+        self.assertIn("background: #164a78", style)
+        self.assertIn("border-color: #65b5ff", style)
+        self.assertIn("QRadioButton::indicator:checked", style)
+
     def test_whole_layout_embeds_fixed_graph_oiv_views(self):
         template_dir = Path(__file__).resolve().parents[1] / "template"
         source = (template_dir / "whole_layout.html").read_text(encoding="utf-8")

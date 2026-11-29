@@ -226,7 +226,22 @@ class HtmlViewCard(QFrame):
         self.setStyleSheet(
             "QFrame { border: 1px solid #555; border-radius: 8px; background: #252525; }"
             "QLabel { border: none; background: transparent; color: #eee; }"
-            "QRadioButton { border: none; color: #eee; }"
+            "QRadioButton {"
+            " border: 1px solid transparent; border-radius: 5px;"
+            " padding: 4px 8px; spacing: 6px; color: #ddd;"
+            "}"
+            "QRadioButton:hover { background: #303846; color: #fff; }"
+            "QRadioButton:checked {"
+            " background: #164a78; border-color: #65b5ff;"
+            " color: #fff; font-weight: bold;"
+            "}"
+            "QRadioButton::indicator {"
+            " width: 14px; height: 14px; border: 2px solid #8b95a5;"
+            " border-radius: 8px; background: #171b22;"
+            "}"
+            "QRadioButton::indicator:checked {"
+            " border-color: #b9ddff; background: #3f9cf4;"
+            "}"
         )
 
         layout = QVBoxLayout(self)
