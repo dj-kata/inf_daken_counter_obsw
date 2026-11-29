@@ -25,11 +25,11 @@ class ResultStatsWriterReleaseGraphTests(unittest.TestCase):
         self.assertEqual(data["values"], [55.0, 61.0, None, 78.0])
         self.assertEqual(data["key_counts"], [10, 15, 0, 15])
         self.assertEqual(data["other_counts"], [2, 3, 1, 4])
-        self.assertEqual(data["average"], 194 / 3)
+        self.assertEqual(data["average"], self.release.total)
 
     def test_axis_labels_are_multiples_of_ten_only(self):
         _, _, ticks = self.writer._release_axis_range_and_ticks(
-            [55.0, 61.0, 78.0], 194 / 3
+            [55.0, 61.0, 78.0], self.release.total
         )
 
         self.assertEqual(ticks, [60, 70, 80])

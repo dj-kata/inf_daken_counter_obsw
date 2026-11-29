@@ -224,7 +224,20 @@ class average_release:
         self.release_sample_counts = release_sample_counts
         '''各区間の平均に使った有効リリースサンプル数。'''
         values = [value for value in hist if value is not None]
-        self.total = sum(values) / len(values) if values else 0.0
+        weighted_values = []
+        if release_sample_counts is not None:
+            weighted_values = [
+                (value, count)
+                for value, count in zip(hist, release_sample_counts)
+                if value is not None and count > 0
+            ]
+        if weighted_values:
+            sample_total = sum(count for _, count in weighted_values)
+            self.total = (
+                sum(value * count for value, count in weighted_values) / sample_total
+            )
+        else:
+            self.total = sum(values) / len(values) if values else 0.0
         '''トータルの平均リリース時間'''
 
     def __str__(self):

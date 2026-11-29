@@ -27,6 +27,18 @@ class ScoreViewerReleaseTests(unittest.TestCase):
         self.assertIn("0–5秒: 25.0 ms", detail)
         self.assertIn("5–10秒: 30.0 ms", detail)
 
+    def test_uses_release_sample_counts_for_overall_average(self):
+        summary, detail = format_average_release(
+            average_release(
+                [20.0, 40.0],
+                interval_seconds=10.0,
+                release_sample_counts=[3, 1],
+            )
+        )
+
+        self.assertEqual(summary, "25.0 / 2区間")
+        self.assertIn("平均: 25.0 ms", detail)
+
     def test_returns_empty_text_without_release_data(self):
         self.assertEqual(format_average_release(None), ("", ""))
         self.assertEqual(

@@ -327,7 +327,11 @@ class ResultStatsWriter:
 
         return {
             "values": values,
-            "average": sum(valid_values) / len(valid_values),
+            "average": getattr(
+                release,
+                "total",
+                sum(valid_values) / len(valid_values),
+            ),
             "key_counts": key_counts,
             "other_counts": other_counts,
         }

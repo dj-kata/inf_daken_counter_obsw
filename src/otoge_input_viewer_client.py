@@ -16,10 +16,12 @@ logger = get_logger(__name__)
 
 
 class OtogeInputViewerClient:
-    """OIVの移動平均リリース時間を10秒区間ごとに集約するクライアント。"""
+    """OIVの鍵盤イベントからリリース時間を10秒区間ごとに集約する。"""
 
     DEFAULT_URL = "ws://127.0.0.1:8765"
     BUCKET_SECONDS = 10.0
+    # Otoge Input ViewerのLongNotes判定しきい値の初期値と合わせる。
+    RELEASE_MAX_SECONDS = 0.225
     RECONNECT_SECONDS = 1.0
 
     def __init__(self, url=DEFAULT_URL, *, autostart=True):
@@ -29,8 +31,11 @@ class OtogeInputViewerClient:
         self._thread = None
         self._play_started_at = None
         self._buckets = []
+        self._raw_release_buckets = []
         self._count_buckets = []
         self._received_release = False
+        self._received_raw_release = False
+        self._button_down_times = {}
         self._connected = False
         self._latest_counts = None
         self._play_count_baseline = None
@@ -58,8 +63,11 @@ class OtogeInputViewerClient:
         with self._lock:
             self._play_started_at = time.monotonic() if now is None else now
             self._buckets = []
+            self._raw_release_buckets = []
             self._count_buckets = []
             self._received_release = False
+            self._received_raw_release = False
+            self._button_down_times = {}
             self._play_count_baseline = (
                 self._latest_counts if self._connected else None
             )
@@ -74,11 +82,16 @@ class OtogeInputViewerClient:
             duration = max(0.0, finished_at - self._play_started_at)
             bucket_count = max(1, math.ceil(duration / self.BUCKET_SECONDS))
             self._ensure_bucket(bucket_count - 1)
+            release_buckets = (
+                self._raw_release_buckets
+                if self._received_raw_release
+                else self._buckets
+            )
             histogram = [
                 round(sum(values) / len(values), 1) if values else None
-                for values in self._buckets
+                for values in release_buckets
             ]
-            release_sample_counts = [len(values) for values in self._buckets]
+            release_sample_counts = [len(values) for values in release_buckets]
             key_counts_cumulative = None
             other_counts_cumulative = None
             if self._counts_valid and self._play_count_baseline is not None:
@@ -91,11 +104,14 @@ class OtogeInputViewerClient:
                         current_key, current_other = count_values[-1]
                     key_counts_cumulative.append(current_key)
                     other_counts_cumulative.append(current_other)
-            received_release = self._received_release
+            received_release = self._received_raw_release or self._received_release
             self._play_started_at = None
             self._buckets = []
+            self._raw_release_buckets = []
             self._count_buckets = []
             self._received_release = False
+            self._received_raw_release = False
+            self._button_down_times = {}
             self._play_count_baseline = None
             self._counts_valid = False
         if not received_release:
@@ -126,6 +142,9 @@ class OtogeInputViewerClient:
             if event.get("type") == "notes":
                 self._handle_notes_event(event, received_at)
                 continue
+            if event.get("type") == "button":
+                self._handle_button_event(event, received_at)
+                continue
             if event.get("type") != "release":
                 continue
             try:
@@ -146,7 +165,40 @@ class OtogeInputViewerClient:
     def _ensure_bucket(self, index):
         while len(self._buckets) <= index:
             self._buckets.append([])
+            self._raw_release_buckets.append([])
             self._count_buckets.append([])
+
+    def _handle_button_event(self, event, received_at):
+        state = event.get("state")
+        if state not in ("down", "up"):
+            return
+        try:
+            button = int(event.get("button"))
+            controller_side = int(event.get("controller_side", 0))
+        except (TypeError, ValueError):
+            return
+        if button < 0 or controller_side < 0:
+            return
+
+        key = (controller_side, button)
+        with self._lock:
+            if self._play_started_at is None:
+                return
+            if state == "down":
+                self._button_down_times.setdefault(key, received_at)
+                return
+
+            pressed_at = self._button_down_times.pop(key, None)
+            if pressed_at is None:
+                return
+            release_seconds = received_at - pressed_at
+            if not 0 < release_seconds < self.RELEASE_MAX_SECONDS:
+                return
+            elapsed = max(0.0, received_at - self._play_started_at)
+            bucket_index = int(elapsed // self.BUCKET_SECONDS)
+            self._ensure_bucket(bucket_index)
+            self._raw_release_buckets[bucket_index].append(release_seconds * 1000)
+            self._received_raw_release = True
 
     def _handle_notes_event(self, event, received_at):
         try:
@@ -179,6 +231,8 @@ class OtogeInputViewerClient:
     def _set_connected(self, connected):
         with self._lock:
             self._connected = connected
+            if not connected:
+                self._button_down_times = {}
 
     def _run(self):
         try:

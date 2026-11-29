@@ -35,7 +35,7 @@ def format_average_release(release) -> tuple[str, str]:
     if not values:
         return "", ""
 
-    average = sum(values) / len(values)
+    average = getattr(release, 'total', sum(values) / len(values))
     interval_seconds = getattr(release, 'interval_seconds', None)
     if not isinstance(interval_seconds, (int, float)) or interval_seconds <= 0:
         return "", ""
