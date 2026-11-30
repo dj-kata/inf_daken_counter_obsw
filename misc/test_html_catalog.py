@@ -73,6 +73,15 @@ class HtmlCatalogTest(unittest.TestCase):
 
         self.assertEqual(default_query.queryItemValue("oiv"), "none")
         self.assertEqual(one_player_query.queryItemValue("oiv"), "1p")
+        self.assertEqual(default_query.queryItemValue("show_lane_numbers"), "0")
+
+    def test_whole_layout_url_can_enable_lane_numbers(self):
+        view = next(view for view in HTML_VIEWS if view.filename == "whole_layout.html")
+        query = QUrlQuery(
+            build_obs_source_url(view, 8768, show_lane_numbers=True)
+        )
+
+        self.assertEqual(query.queryItemValue("show_lane_numbers"), "1")
 
     def test_catalog_files_and_thumbnails_exist(self):
         template_dir = Path(__file__).resolve().parents[1] / "template"
@@ -184,6 +193,30 @@ class HtmlCatalogTest(unittest.TestCase):
             "2p",
         )
 
+    def test_whole_layout_card_switches_lane_number_query(self):
+        window = HtmlCatalogWindow(8768)
+        self.addCleanup(window.deleteLater)
+        card = next(
+            card for card in window.cards if card.view.filename == "whole_layout.html"
+        )
+
+        self.assertTrue(card.lane_option_radio.isChecked())
+        self.assertEqual(
+            QUrlQuery(card.drag_label.source_url).queryItemValue("show_lane_numbers"),
+            "0",
+        )
+        card.lane_numbers_radio.setChecked(True)
+        self.assertEqual(
+            QUrlQuery(card.drag_label.source_url).queryItemValue("show_lane_numbers"),
+            "1",
+        )
+        card.set_server(9876, True)
+        self.assertEqual(card.drag_label.source_url.port(), 9876)
+        self.assertEqual(
+            QUrlQuery(card.drag_label.source_url).queryItemValue("show_lane_numbers"),
+            "1",
+        )
+
     def test_catalog_radio_selection_has_distinct_checked_style(self):
         window = HtmlCatalogWindow(8768)
         self.addCleanup(window.deleteLater)
@@ -224,6 +257,7 @@ class HtmlCatalogTest(unittest.TestCase):
         source = (template_dir / "whole_layout.html").read_text(encoding="utf-8")
 
         self.assertIn("parameters.get('oiv')", source)
+        self.assertIn("parameters.has('show_lane_numbers')", source)
         self.assertIn("iidx_${mode}_color.html?stats-view=graph", source)
         self.assertIn("setupScaledIframe('oiv-iframe', 'oiv-area', 580, 370", source)
         self.assertIn(

@@ -36,6 +36,7 @@ class HtmlView:
     thumbnail_filename: str | None = None
     idle_display_options: bool = False
     oiv_layout_options: bool = False
+    lane_number_options: bool = False
 
     @property
     def source_name(self) -> str:
@@ -53,7 +54,8 @@ HTML_VIEWS = (
     HtmlView(
         "whole_layout.html", "配信画面レイアウト", "Streaming layout",
         "時計・履歴・グラフなどをまとめて表示", "Combined clock, history, graph, and more",
-        1920, 1080, "view-whole-layout.png", oiv_layout_options=True,
+        1920, 1080, "view-whole-layout.png",
+        oiv_layout_options=True, lane_number_options=True,
     ),
     HtmlView(
         "history_cursong.html", "現在の曲のプレー履歴", "Current song history",
@@ -119,6 +121,7 @@ def build_obs_source_url(
     server_port: int,
     show_when_idle: bool = True,
     oiv_layout: str = "none",
+    show_lane_numbers: bool = False,
 ) -> QUrl:
     """OBSのURLドロップが解釈するソース名とサイズを付ける。"""
     source_url = QUrl(f"http://127.0.0.1:{server_port}/template/{view.filename}")
@@ -131,6 +134,8 @@ def build_obs_source_url(
     if view.oiv_layout_options:
         normalized_oiv_layout = oiv_layout if oiv_layout in ("1p", "2p") else "none"
         query.addQueryItem("oiv", normalized_oiv_layout)
+    if view.lane_number_options:
+        query.addQueryItem("show_lane_numbers", "1" if show_lane_numbers else "0")
     source_url.setQuery(query)
     return source_url
 
@@ -223,6 +228,7 @@ class HtmlViewCard(QFrame):
         self.server_port = server_port
         self.show_when_idle = True
         self.oiv_layout = "none"
+        self.show_lane_numbers = False
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setStyleSheet(
             "QFrame { border: 1px solid #555; border-radius: 8px; background: #252525; }"
@@ -314,6 +320,29 @@ class HtmlViewCard(QFrame):
             options_layout.addStretch()
             layout.addWidget(options)
 
+        if view.lane_number_options:
+            options = QWidget()
+            options_layout = QHBoxLayout(options)
+            options_layout.setContentsMargins(0, 0, 0, 0)
+            options_layout.setSpacing(12)
+            options_layout.addWidget(
+                QLabel("History:" if language == "en" else "履歴表示:")
+            )
+            self.lane_option_radio = QRadioButton(
+                "Options" if language == "en" else "オプション名"
+            )
+            self.lane_numbers_radio = QRadioButton(
+                "Lane mapping" if language == "en" else "レーン配置"
+            )
+            self.lane_option_radio.setChecked(True)
+            self.lane_number_button_group = QButtonGroup(self)
+            self.lane_number_button_group.addButton(self.lane_option_radio)
+            self.lane_number_button_group.addButton(self.lane_numbers_radio)
+            options_layout.addWidget(self.lane_option_radio)
+            options_layout.addWidget(self.lane_numbers_radio)
+            options_layout.addStretch()
+            layout.addWidget(options)
+
         size_prefix = "Recommended size" if language == "en" else "推奨サイズ"
         size_label = QLabel(f"{size_prefix}: {view.width} × {view.height}")
         size_label.setStyleSheet("color: #a9cfff;")
@@ -327,6 +356,7 @@ class HtmlViewCard(QFrame):
                 server_port,
                 self.show_when_idle,
                 self.oiv_layout,
+                self.show_lane_numbers,
             ),
             self.preview_pixmap,
             self,
@@ -346,6 +376,8 @@ class HtmlViewCard(QFrame):
             self.oiv_none_radio.toggled.connect(self.update_source)
             self.oiv_1p_radio.toggled.connect(self.update_source)
             self.oiv_2p_radio.toggled.connect(self.update_source)
+        if view.lane_number_options:
+            self.lane_option_radio.toggled.connect(self.update_source)
 
     def set_server(self, server_port: int, running: bool):
         self.server_port = server_port
@@ -405,12 +437,15 @@ class HtmlViewCard(QFrame):
             else:
                 self.oiv_layout = "none"
             self.update_preview()
+        if self.view.lane_number_options:
+            self.show_lane_numbers = self.lane_numbers_radio.isChecked()
         self.drag_label.set_source(
             build_obs_source_url(
                 self.view,
                 self.server_port,
                 self.show_when_idle,
                 self.oiv_layout,
+                self.show_lane_numbers,
             )
         )
 
