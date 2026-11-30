@@ -9,7 +9,13 @@ from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QTableWidgetItem
 
 from src.config import Config
-from src.theme import apply_application_theme, contrasting_text_color, set_item_background
+from src.theme import (
+    _dark_palette,
+    _light_palette,
+    apply_application_theme,
+    contrasting_text_color,
+    set_item_background,
+)
 
 
 class ThemeTests(unittest.TestCase):
@@ -47,6 +53,14 @@ class ThemeTests(unittest.TestCase):
             light.color(QPalette.ColorRole.Window).lightness(),
             light.color(QPalette.ColorRole.WindowText).lightness(),
         )
+
+    def test_light_palette_does_not_inherit_dark_base(self):
+        dark_base = _dark_palette(self.app.style().standardPalette())
+        light = _light_palette(dark_base)
+
+        self.assertEqual(light.color(QPalette.ColorRole.Window), QColor('#efefef'))
+        self.assertEqual(light.color(QPalette.ColorRole.WindowText), QColor('#000000'))
+        self.assertEqual(light.color(QPalette.ColorRole.Base), QColor('#ffffff'))
 
     def test_contrasting_text_for_scene_row_colors(self):
         self.assertEqual(contrasting_text_color(QColor('#e8f5e9')), QColor('#000000'))
