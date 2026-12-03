@@ -1782,10 +1782,6 @@ class MainWindow(MainWindowUI):
         if (
             not self._obs_disconnected
             or not self._rival_shutdown_complete
-            or (
-                self.songinfo_update_thread is not None
-                and self.songinfo_update_thread.is_alive()
-            )
             or not self.voice_guidance.is_finished()
         ):
             return
