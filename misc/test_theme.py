@@ -40,6 +40,7 @@ class ThemeTests(unittest.TestCase):
         self.assertEqual(Config(str(self.config_path)).theme, 'system')
 
     def test_light_and_dark_palettes_have_readable_text(self):
+        system_scheme = self.app.styleHints().colorScheme()
         apply_application_theme(self.app, 'dark')
         dark = self.app.palette()
         self.assertLess(
@@ -53,6 +54,7 @@ class ThemeTests(unittest.TestCase):
             light.color(QPalette.ColorRole.Window).lightness(),
             light.color(QPalette.ColorRole.WindowText).lightness(),
         )
+        self.assertEqual(self.app.styleHints().colorScheme(), system_scheme)
 
     def test_light_palette_does_not_inherit_dark_base(self):
         dark_base = _dark_palette(self.app.style().standardPalette())

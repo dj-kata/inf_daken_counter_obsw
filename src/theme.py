@@ -148,12 +148,9 @@ class _ThemeManager(QObject):
 
     def apply(self, mode: str):
         self.mode = normalize_theme_mode(mode)
-        requested = {
-            THEME_SYSTEM: Qt.ColorScheme.Unknown,
-            THEME_LIGHT: Qt.ColorScheme.Light,
-            THEME_DARK: Qt.ColorScheme.Dark,
-        }[self.mode]
-        self.app.styleHints().setColorScheme(requested)
+        self._apply_palette()
+
+    def _apply_palette(self):
         effective_dark = self.mode == THEME_DARK or (
             self.mode == THEME_SYSTEM
             and self.app.styleHints().colorScheme() == Qt.ColorScheme.Dark
@@ -165,7 +162,7 @@ class _ThemeManager(QObject):
     @Slot(Qt.ColorScheme)
     def _system_scheme_changed(self, _scheme):
         if self.mode == THEME_SYSTEM:
-            self.apply(self.mode)
+            self._apply_palette()
 
 
 _manager = None
