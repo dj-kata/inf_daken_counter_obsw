@@ -10,8 +10,11 @@ from PySide6.QtWidgets import QApplication, QTabWidget
 
 from src.classes import detect_mode
 from src.config import Config
-from src.game_overlay import (GameOverlay, LOG_RECTS, RANDOM_PROFILES, RandomLaneOverlay, lane_colors,
-                              scaled_rect, valid_lane_layout, visible_overlay)
+from src.game_overlay import (DAILY_STATS_SIZE, GameOverlay, LOG_RECTS, RANDOM_PROFILES,
+                              SELECT_DIFFICULTY_RECT, RandomLaneOverlay, daily_stats_rect,
+                              lane_colors, log_display_options, scaled_rect,
+                              select_difficulty_lines, select_difficulty_rows, valid_lane_layout,
+                              visible_overlay)
 
 
 class GameOverlayTests(unittest.TestCase):
@@ -30,7 +33,8 @@ class GameOverlayTests(unittest.TestCase):
         config = Config(self.config.config_file)
         self.assertFalse(config.enable_game_overlay)
         self.assertFalse(config.overlay_show_lane_numbers)
-        for key in ('random_lane', 'song_history', 'today_results'):
+        for key in ('random_lane', 'song_history', 'today_results', 'missing_chart',
+                    'chart_difficulty', 'daily_stats'):
             self.assertTrue(getattr(config, 'overlay_' + key))
         config.enable_game_overlay = True
         config.overlay_song_history = False
@@ -41,6 +45,11 @@ class GameOverlayTests(unittest.TestCase):
         self.assertFalse(saved.overlay_song_history)
         self.assertTrue(saved.overlay_random_lane)
         self.assertTrue(saved.overlay_today_results)
+        self.assertTrue(saved.overlay_missing_chart)
+        self.assertTrue(saved.overlay_chart_difficulty)
+        self.assertTrue(saved.overlay_daily_stats)
+        self.assertEqual(saved.overlay_daily_stats_position, 'top_left')
+        self.assertEqual(saved.overlay_log_size, 'small')
         self.assertTrue(saved.overlay_show_lane_numbers)
 
     def test_dialog_both_languages_apply_and_cancel(self):
@@ -51,6 +60,7 @@ class GameOverlayTests(unittest.TestCase):
                 self.config.enable_game_overlay = False
                 self.config.overlay_random_lane = True
                 self.config.overlay_show_lane_numbers = False
+                self.config.overlay_log_size = 'small'
                 dialog = ConfigDialog(self.config)
                 self.addCleanup(dialog.deleteLater)
                 tabs = dialog.findChild(QTabWidget)
@@ -65,9 +75,13 @@ class GameOverlayTests(unittest.TestCase):
                 self.assertTrue(dialog.overlay_log_format_group.isEnabled())
                 dialog.overlay_item_checks['random_lane'].setChecked(False)
                 dialog.overlay_show_lane_numbers_check.setChecked(True)
+                dialog.overlay_log_size_combo.setCurrentIndex(
+                    dialog.overlay_log_size_combo.findData('large')
+                )
                 dialog.reject()
                 self.assertFalse(self.config.enable_game_overlay)
                 self.assertFalse(self.config.overlay_show_lane_numbers)
+                self.assertEqual(self.config.overlay_log_size, 'small')
                 self.assertEqual(Path(self.config.config_file).read_bytes(), original)
                 dialog.accept()
                 saved = Config(self.config.config_file)
@@ -75,6 +89,7 @@ class GameOverlayTests(unittest.TestCase):
                 self.assertFalse(saved.overlay_random_lane)
                 self.assertTrue(saved.overlay_song_history)
                 self.assertTrue(saved.overlay_show_lane_numbers)
+                self.assertEqual(saved.overlay_log_size, 'large')
                 reopened = ConfigDialog(saved)
                 self.addCleanup(reopened.deleteLater)
                 reopened.enable_game_overlay_check.setChecked(False)
@@ -124,6 +139,56 @@ class GameOverlayTests(unittest.TestCase):
         self.assertEqual(scaled_rect((160, 532, 348, 72), (-1280, -720, 0, 0)),
                          (-1173, -365, 232, 48))
 
+    def test_daily_stats_positions_are_inside_all_four_corners(self):
+        width, height = DAILY_STATS_SIZE
+        self.assertEqual(daily_stats_rect('top_left'), (18, 18, width, height))
+        self.assertEqual(daily_stats_rect('top_right'), (1920 - 18 - width, 18, width, height))
+        self.assertEqual(daily_stats_rect('bottom_left'), (18, 1080 - 18 - height, width, height))
+        self.assertEqual(daily_stats_rect('bottom_right'),
+                         (1920 - 18 - width, 1080 - 18 - height, width, height))
+
+    def test_selection_difficulty_uses_existing_chart_metadata(self):
+        self.assertEqual(select_difficulty_lines({
+            'style': 'sp', 'difficulty': 'ANOTHER', 'level': 12,
+            'sp12_clear': '地力A', 'sp12_hard': '個人差A+',
+            'katate_enabled': True, 'katate_band': 7,
+        }), [
+            '☆12 SPA  ノマゲ 地力A  /  ハード 個人差A+',
+            '片手難易度  ☆12-7',
+        ])
+        self.assertEqual(select_difficulty_lines({
+            'style': 'dp', 'difficulty': 'ANOTHER', 'level': 12, 'dp_unofficial': 12.4,
+            'dp_ereter_easy': 11.8, 'dp_ereter_hard': 12.1, 'dp_ereter_exh': 12.6,
+        }), [
+            '☆12 DPA  DP非公式難易度  12.4',
+            'ereter.net  EC 11.8  /  HC 12.1  /  EXH 12.6',
+        ])
+        rows = select_difficulty_rows({
+            'style': 'sp', 'difficulty': 'HYPER', 'level': 11,
+            'sp11_clear': '地力C', 'sp11_hard': '地力B',
+        })
+        self.assertIn(('☆11', '#ffeb3b'), rows[0])
+        self.assertIn((' SPH', '#ffff44'), rows[0])
+        self.assertIn(('地力C', '#9ee7ff'), rows[0])
+        self.assertIn(('地力B', '#ff86b4'), rows[0])
+        ereter_row = select_difficulty_rows({
+            'style': 'dp', 'difficulty': 'ANOTHER', 'level': 12,
+            'dp_ereter_easy': 11.8, 'dp_ereter_hard': 12.1, 'dp_ereter_exh': 12.6,
+        })[0]
+        self.assertIn(('ereter.net  ', '#e1bee7'), ereter_row)
+        self.assertIn(('EC ', '#ce93d8'), ereter_row)
+        self.assertIn(('11.8', '#96ff6e'), ereter_row)
+        self.assertIn(('12.1', '#ff5069'), ereter_row)
+        self.assertIn(('12.6', '#ffeb46'), ereter_row)
+
+    def test_log_size_changes_inner_scale_without_changing_viewport(self):
+        self.assertEqual(log_display_options('song_history', 'small'), (1.0, None))
+        self.assertEqual(log_display_options('song_history', 'medium'), (1.25, 16))
+        self.assertEqual(log_display_options('song_history', 'large'), (1.5, 13))
+        self.assertEqual(log_display_options('today_results', 'small'), (1.0, None))
+        self.assertEqual(log_display_options('today_results', 'medium'), (1.25, 5))
+        self.assertEqual(log_display_options('today_results', 'large'), (1.5, 4))
+
     def test_log_rectangles_stay_inside_marked_screen_areas(self):
         for item, safe in (('song_history', (559, 353, 1352, 952)),
                            ('today_results', (18, 611, 590, 799))):
@@ -133,6 +198,12 @@ class GameOverlayTests(unittest.TestCase):
                 self.assertGreaterEqual(y, safe[1])
                 self.assertLessEqual(x + width, safe[2])
                 self.assertLessEqual(y + height, safe[3])
+
+    def test_difficulty_panel_sits_below_missing_chart_without_overlap(self):
+        warning_x, warning_y, warning_w, warning_h = (925, 407, 305, 80)
+        difficulty_x, difficulty_y, difficulty_w, _ = SELECT_DIFFICULTY_RECT
+        self.assertGreaterEqual(difficulty_y, warning_y + warning_h + 8)
+        self.assertEqual(difficulty_x + difficulty_w, warning_x + warning_w)
 
     def test_random_panels_stay_beside_scratch_below_note_field(self):
         # Full HD keyboard interiors measured from both 1P layouts and 2P.
@@ -177,10 +248,14 @@ class GameOverlayTests(unittest.TestCase):
             html_class.assert_not_called()
             manager.update(detect_mode.result, self.state, 9876)
             self.assertFalse(manager.random_window.isVisible())
-            html_class.return_value.set_source.assert_called_with('song_history', 9876, show_lane_numbers=False)
+            html_class.return_value.set_source.assert_called_with(
+                'song_history', 9876, show_lane_numbers=False, max_rows=None, text_scale=1.0
+            )
             html_class.return_value.present.assert_called_with(LOG_RECTS['song_history'])
             manager.update(detect_mode.select, self.state, 9876)
-            html_class.return_value.set_source.assert_called_with('today_results', 9876, show_lane_numbers=False)
+            html_class.return_value.set_source.assert_called_with(
+                'today_results', 9876, show_lane_numbers=False, max_rows=None, text_scale=1.0
+            )
             html_class.return_value.present.assert_called_with(LOG_RECTS['today_results'])
             manager.update(detect_mode.option, self.state, 9876)
             html_class.return_value.hide.assert_called()
@@ -200,7 +275,47 @@ class GameOverlayTests(unittest.TestCase):
                 patch('src.game_overlay.HtmlLogOverlay') as html_class:
             for mode, item in ((detect_mode.result, 'song_history'), (detect_mode.select, 'today_results')):
                 manager.update(mode, {}, 8767)
-                html_class.return_value.set_source.assert_called_with(item, 8767, show_lane_numbers=True)
+                html_class.return_value.set_source.assert_called_with(
+                    item, 8767, show_lane_numbers=True, max_rows=None, text_scale=1.0
+                )
+
+    def test_log_size_setting_applies_to_result_and_selection_logs(self):
+        self.config.enable_game_overlay = True
+        self.config.overlay_log_size = 'large'
+        manager = GameOverlay(self.config)
+        self.addCleanup(manager.close)
+        with patch.object(manager, '_target_bbox', return_value=(0, 0, 1920, 1080)), \
+                patch('src.game_overlay.HtmlLogOverlay') as html_class:
+            manager.update(detect_mode.result, {}, 8767)
+            html_class.return_value.set_source.assert_called_with(
+                'song_history', 8767, show_lane_numbers=False, max_rows=13, text_scale=1.5
+            )
+            html_class.return_value.present.assert_called_with(LOG_RECTS['song_history'])
+            manager.update(detect_mode.select, {}, 8767)
+            html_class.return_value.set_source.assert_called_with(
+                'today_results', 8767, show_lane_numbers=False, max_rows=4, text_scale=1.5
+            )
+            html_class.return_value.present.assert_called_with(LOG_RECTS['today_results'])
+
+    def test_select_panels_share_the_safe_log_area(self):
+        self.config.enable_game_overlay = True
+        manager = GameOverlay(self.config)
+        self.addCleanup(manager.close)
+        select_data = {
+            'style': 'sp', 'level': 12, 'sp12_clear': '地力A',
+            'sp12_hard': '地力A+', 'missing_chart': True,
+        }
+        with patch.object(manager, '_target_bbox', return_value=(0, 0, 1920, 1080)), \
+                patch('src.game_overlay.HtmlLogOverlay') as html_class:
+            manager.update(detect_mode.select, {}, 8767, select_data=select_data)
+            self.assertTrue(manager.missing_chart_window.isVisible())
+            self.assertEqual(manager.missing_chart_window._desktop_rect, (925, 407, 305, 80))
+            self.assertTrue(manager.difficulty_window.isVisible())
+            self.assertEqual(manager.difficulty_window._desktop_rect, SELECT_DIFFICULTY_RECT)
+            html_class.return_value.set_source.assert_called_with(
+                'today_results', 8767, show_lane_numbers=False, max_rows=None, text_scale=1.0
+            )
+            html_class.return_value.present.assert_called_with(LOG_RECTS['today_results'])
 
     def test_closed_controller_cannot_reopen_during_application_shutdown(self):
         self.config.enable_game_overlay = True

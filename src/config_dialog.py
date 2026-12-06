@@ -438,15 +438,37 @@ class ConfigDialog(QDialog):
         self.overlay_items_group = QGroupBox(self.ui.overlay.items)
         items_layout = QVBoxLayout(self.overlay_items_group)
         self.overlay_item_checks = {}
-        for key in ('random_lane', 'song_history', 'today_results'):
+        for key in ('random_lane', 'song_history', 'today_results',
+                    'missing_chart', 'chart_difficulty', 'daily_stats'):
             check = QCheckBox(getattr(self.ui.overlay, key))
             self.overlay_item_checks[key] = check
             items_layout.addWidget(check)
+        position_row = QHBoxLayout()
+        position_row.addWidget(QLabel(self.ui.overlay.daily_stats_position))
+        self.overlay_daily_stats_position_combo = QComboBox()
+        for key in ('top_left', 'top_right', 'bottom_left', 'bottom_right'):
+            self.overlay_daily_stats_position_combo.addItem(
+                getattr(self.ui.overlay, 'position_' + key), key
+            )
+        position_row.addWidget(self.overlay_daily_stats_position_combo)
+        position_row.addStretch()
+        items_layout.addLayout(position_row)
+        self.overlay_item_checks['daily_stats'].toggled.connect(
+            self.overlay_daily_stats_position_combo.setEnabled
+        )
         layout.addWidget(self.overlay_items_group)
         self.overlay_log_format_group = QGroupBox(self.ui.overlay.log_format)
         format_layout = QVBoxLayout(self.overlay_log_format_group)
         self.overlay_show_lane_numbers_check = QCheckBox(self.ui.overlay.show_lane_numbers)
         format_layout.addWidget(self.overlay_show_lane_numbers_check)
+        size_row = QHBoxLayout()
+        size_row.addWidget(QLabel(self.ui.overlay.log_size))
+        self.overlay_log_size_combo = QComboBox()
+        for key in ('small', 'medium', 'large'):
+            self.overlay_log_size_combo.addItem(getattr(self.ui.overlay, 'size_' + key), key)
+        size_row.addWidget(self.overlay_log_size_combo)
+        size_row.addStretch()
+        format_layout.addLayout(size_row)
         layout.addWidget(self.overlay_log_format_group)
         help_label = QLabel(self.ui.overlay.help)
         help_label.setWordWrap(True)
@@ -981,8 +1003,15 @@ class ConfigDialog(QDialog):
         self.overlay_items_group.setEnabled(self.config.enable_game_overlay)
         self.overlay_log_format_group.setEnabled(self.config.enable_game_overlay)
         self.overlay_show_lane_numbers_check.setChecked(self.config.overlay_show_lane_numbers)
+        log_size_index = self.overlay_log_size_combo.findData(self.config.overlay_log_size)
+        self.overlay_log_size_combo.setCurrentIndex(max(0, log_size_index))
         for key, check in self.overlay_item_checks.items():
             check.setChecked(getattr(self.config, 'overlay_' + key))
+        position_index = self.overlay_daily_stats_position_combo.findData(
+            self.config.overlay_daily_stats_position
+        )
+        self.overlay_daily_stats_position_combo.setCurrentIndex(max(0, position_index))
+        self.overlay_daily_stats_position_combo.setEnabled(self.config.overlay_daily_stats)
         self.enable_random_lane_analysis_check.setChecked(
             bool(getattr(self.config, 'enable_random_lane_analysis', False))
         )
@@ -1108,8 +1137,12 @@ class ConfigDialog(QDialog):
         self.config.enable_music_select_score_import = self.enable_music_select_score_import_check.isChecked()
         self.config.enable_game_overlay = self.enable_game_overlay_check.isChecked()
         self.config.overlay_show_lane_numbers = self.overlay_show_lane_numbers_check.isChecked()
+        self.config.overlay_log_size = self.overlay_log_size_combo.currentData() or 'small'
         for key, check in self.overlay_item_checks.items():
             setattr(self.config, 'overlay_' + key, check.isChecked())
+        self.config.overlay_daily_stats_position = (
+            self.overlay_daily_stats_position_combo.currentData() or 'top_left'
+        )
         self.config.enable_random_lane_analysis = self.enable_random_lane_analysis_check.isChecked()
         self.config.random_lane_detection_bands = {
             side: [top.value(), top.value() + height.value()]

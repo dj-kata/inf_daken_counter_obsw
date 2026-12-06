@@ -130,9 +130,21 @@ class UIText:
         random_lane = 'RANDOM mapping (play screen)'
         song_history = 'Song history (result screen)'
         today_results = "Today's play log (song selection)"
+        missing_chart = 'Missing REGULAR chart warning (song selection)'
+        chart_difficulty = 'Non-official difficulty display (song selection)'
+        daily_stats = "Today's plays, notes, and score rate (always)"
+        daily_stats_position = "Today's stats position:"
+        position_top_left = 'Top left'
+        position_top_right = 'Top right'
+        position_bottom_left = 'Bottom left'
+        position_bottom_right = 'Bottom right'
         log_format = 'Log format (song selection and results)'
         show_lane_numbers = 'Show lane numbers when the mapping is known'
-        help = 'Displays a topmost, click-through window over the game. RANDOM mapping requires lane recognition to be enabled. Logs show the same information as the existing HTML views, scaled to fit. Saved settings apply immediately.'
+        log_size = 'Text size:'
+        size_small = 'Small'
+        size_medium = 'Medium'
+        size_large = 'Large'
+        help = 'Displays a topmost, click-through window over the game. The missing-chart warning and RANDOM mapping require lane recognition to be enabled. Logs show the same information as the existing HTML views, scaled to fit. Saved settings apply immediately.'
 
     class feature:
         """Feature settings tab"""

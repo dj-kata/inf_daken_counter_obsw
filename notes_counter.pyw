@@ -423,6 +423,8 @@ class MainWindow(MainWindowUI):
         '''選曲画面でカーソル停止待ち中の譜面キー。'''
         self._scheduled_select_bpim2_args = None
         '''現在タイマーに積まれている選曲画面BPI取得キー。'''
+        self._select_overlay_data = {}
+        '''選曲画面で認識した譜面のオーバーレイ表示用データ。'''
         self._runtime_state_file = Path("runtime_state.json")
         self._result_screen_handled = False
         '''同じリザルト画面滞在中の重複保存を防ぐ永続ガード。'''
@@ -787,6 +789,12 @@ class MainWindow(MainWindowUI):
             (server.random_lane_data or {}) if server else {},
             server.port if server else self.config.websocket_data_port,
             capture_ready=self.obs_manager.is_capture_ready() and self.obs_manager.screen is not None,
+            select_data=self._select_overlay_data,
+            daily_stats={
+                'playcount': self.play_count,
+                'notes': self.today_judge.notes,
+                'score_rate': f'{self.today_judge.score_rate * 100:.2f}%',
+            },
         )
 
     def _on_random_lane_state(self, state):
@@ -1162,6 +1170,8 @@ class MainWindow(MainWindowUI):
     def on_mode_changed(self, old_mode: detect_mode, new_mode: detect_mode):
         """モード変更時の処理"""
         # logger.info(f"モード変更: {old_mode.name} -> {new_mode.name}")
+        if new_mode != detect_mode.select:
+            self._select_overlay_data = {}
         
         # OBS制御トリガーの実行
         trigger_map = {
@@ -1292,8 +1302,53 @@ class MainWindow(MainWindowUI):
         """選曲画面での処理"""
         detailed_result = self.screen_reader.read_music_select_screen()
         if not detailed_result:
+            self._select_overlay_data = {}
             return False
         result = detailed_result.result
+        if not getattr(detailed_result, 'music_select_difficulty_confirmed', False):
+            self._select_overlay_data = {}
+        else:
+            song = detailed_result.songinfo or self.result_database.song_database.search(
+                title=result.title,
+                play_style=result.play_style,
+                difficulty=result.difficulty,
+            )
+            level = getattr(song, 'level', None)
+            katate_band = None
+            if song and level in (11, 12):
+                katate_band = getattr(song, f'katate_{level}', None)
+            style_name = result.play_style.name if result.play_style else None
+            difficulty_name = result.difficulty.name.upper() if result.difficulty else None
+            overlay_chart_key = (
+                result.title, style_name, difficulty_name,
+                bool(self.config.enable_random_lane_analysis),
+            )
+            missing_chart = self._select_overlay_data.get('missing_chart', False)
+            if self._select_overlay_data.get('chart_key') != overlay_chart_key:
+                missing_chart = False
+            if (self._select_overlay_data.get('chart_key') != overlay_chart_key
+                    and self.config.enable_random_lane_analysis and style_name == 'sp'):
+                missing_chart = not self.random_lane_analysis.has_registered_chart(
+                    result.title, style_name, difficulty_name
+                )
+            self._select_overlay_data = {
+                'chart_key': overlay_chart_key,
+                'title': result.title,
+                'style': style_name,
+                'difficulty': difficulty_name,
+                'level': level,
+                'missing_chart': missing_chart,
+                'sp12_clear': getattr(song, 'sp12_clear', None),
+                'sp12_hard': getattr(song, 'sp12_hard', None),
+                'sp11_clear': getattr(song, 'sp11_clear', None),
+                'sp11_hard': getattr(song, 'sp11_hard', None),
+                'dp_unofficial': getattr(song, 'dp_unofficial', None),
+                'dp_ereter_easy': getattr(song, 'dp_ereter_easy', None),
+                'dp_ereter_hard': getattr(song, 'dp_ereter_hard', None),
+                'dp_ereter_exh': getattr(song, 'dp_ereter_exh', None),
+                'katate_band': katate_band,
+                'katate_enabled': self.config.enable_katate_difficulty_display,
+            }
         result.timestamp = 0 # 更新日は不明という扱いにする
         # xml更新
         self.result_database.broadcast_history_cursong_data(title=result.title, style=result.play_style, difficulty=result.difficulty)

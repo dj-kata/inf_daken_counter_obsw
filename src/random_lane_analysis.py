@@ -671,6 +671,19 @@ class RandomLaneAnalysis:
             ).fetchone()
         return json.loads(row[0]) if row else None
 
+    @_synchronized
+    def has_registered_chart(self, title, style, difficulty):
+        """Return whether any current-version REGULAR chart is registered."""
+        if not title or not style or not difficulty or not self.db_path.exists():
+            return False
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM normal_charts "
+                "WHERE title=? AND style=? AND difficulty=? AND data_version=? LIMIT 1",
+                (title, style, difficulty, CHART_DATA_VERSION),
+            ).fetchone()
+        return row is not None
+
     def _save_chart(self, chart_key, meta, events):
         with closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute(

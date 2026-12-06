@@ -45,6 +45,12 @@ class RandomLaneIntegrationTests(unittest.TestCase):
             self.analysis.chart_key, self.analysis.chart_meta, self.events
         )
 
+    def test_registered_chart_lookup_uses_chart_metadata(self):
+        self.assertFalse(self.analysis.has_registered_chart('test song', 'sp', 'ANOTHER'))
+        self.save_chart()
+        self.assertTrue(self.analysis.has_registered_chart('test song', 'sp', 'ANOTHER'))
+        self.assertFalse(self.analysis.has_registered_chart('test song', 'sp', 'HYPER'))
+
     def test_r_random_uses_recorded_chart_and_confirms_first_unique_mapping(self):
         self.save_chart()
         self.start('R-RANDOM')

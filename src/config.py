@@ -48,7 +48,12 @@ class Config:
         self.overlay_random_lane = True
         self.overlay_song_history = True
         self.overlay_today_results = True
+        self.overlay_missing_chart = True
+        self.overlay_chart_difficulty = True
+        self.overlay_daily_stats = True
+        self.overlay_daily_stats_position = "top_left"
         self.overlay_show_lane_numbers = False
+        self.overlay_log_size = "small"
         self.random_lane_detection_bands = {"1P": [55, 75], "2P": [55, 75]}
         self.spout_sender_name = "Spout_OBS_Filter"
         
@@ -149,7 +154,19 @@ class Config:
                     self.overlay_random_lane = config_data.get("overlay_random_lane", True)
                     self.overlay_song_history = config_data.get("overlay_song_history", True)
                     self.overlay_today_results = config_data.get("overlay_today_results", True)
+                    self.overlay_missing_chart = config_data.get("overlay_missing_chart", True)
+                    self.overlay_chart_difficulty = config_data.get("overlay_chart_difficulty", True)
+                    self.overlay_daily_stats = config_data.get("overlay_daily_stats", True)
+                    position = config_data.get("overlay_daily_stats_position", "top_left")
+                    self.overlay_daily_stats_position = (
+                        position if position in ("top_left", "top_right", "bottom_left", "bottom_right")
+                        else "top_left"
+                    )
                     self.overlay_show_lane_numbers = config_data.get("overlay_show_lane_numbers", False)
+                    log_size = config_data.get("overlay_log_size", "small")
+                    self.overlay_log_size = (
+                        log_size if log_size in ("small", "medium", "large") else "small"
+                    )
                     self.random_lane_detection_bands = self._load_random_lane_detection_bands(
                         config_data.get("random_lane_detection_bands")
                     )
@@ -268,7 +285,12 @@ class Config:
             "overlay_random_lane": self.overlay_random_lane,
             "overlay_song_history": self.overlay_song_history,
             "overlay_today_results": self.overlay_today_results,
+            "overlay_missing_chart": self.overlay_missing_chart,
+            "overlay_chart_difficulty": self.overlay_chart_difficulty,
+            "overlay_daily_stats": self.overlay_daily_stats,
+            "overlay_daily_stats_position": self.overlay_daily_stats_position,
             "overlay_show_lane_numbers": self.overlay_show_lane_numbers,
+            "overlay_log_size": self.overlay_log_size,
             "random_lane_template_folder": self.random_lane_template_folder,
             "random_lane_detection_bands": self.random_lane_detection_bands,
             "spout_sender_name": self.spout_sender_name,

@@ -130,9 +130,21 @@ class UIText:
         random_lane = 'ランダム配置（プレー画面）'
         song_history = '単曲ログ（リザルト画面）'
         today_results = '本日のプレーログ（選曲画面）'
+        missing_chart = '正規譜面未登録の警告（選曲画面）'
+        chart_difficulty = '公式以外の難易度表示'
+        daily_stats = '本日の曲数・ノーツ数・スコアレート（常時）'
+        daily_stats_position = '本日の集計の表示位置:'
+        position_top_left = '左上'
+        position_top_right = '右上'
+        position_bottom_left = '左下'
+        position_bottom_right = '右下'
         log_format = 'ログの表示設定（選曲・リザルト共通）'
         show_lane_numbers = '配置が分かる場合はレーン番号で表示する'
-        help = 'クリックを透過する最前面ウィンドウでゲーム画面に重ねます。ランダム配置にはRANDOMレーン認識の有効化が必要です。ログは既存HTMLと同じ情報を表示し、表示領域に収まるよう縮小します。設定は保存後すぐに反映されます。'
+        log_size = '文字サイズ:'
+        size_small = '小'
+        size_medium = '中'
+        size_large = '大'
+        help = 'クリックを透過する最前面ウィンドウでゲーム画面に重ねます。正規譜面未登録の警告とランダム配置にはRANDOMレーン認識の有効化が必要です。ログは既存HTMLと同じ情報を表示し、表示領域に収まるよう縮小します。設定は保存後すぐに反映されます。'
 
     class feature:
         """機能設定タブ"""

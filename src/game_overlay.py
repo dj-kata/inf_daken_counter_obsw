@@ -45,6 +45,14 @@ LOG_RECTS = {
     'song_history': (565, 360, 780, 585),
     'today_results': (22, 615, 564, 180),
 }
+MISSING_CHART_RECT = (925, 407, 305, 80)
+SELECT_DIFFICULTY_RECT = (665, 495, 565, 82)
+DAILY_STATS_SIZE = (390, 78)
+LOG_TEXT_SCALES = {'small': 1.0, 'medium': 1.25, 'large': 1.5}
+LOG_MAX_ROWS = {
+    'song_history': {'medium': 16, 'large': 13},
+    'today_results': {'medium': 5, 'large': 4},
+}
 ACTIVE_LANE_PHASES = {'recording', 'registered', 'ready', 'analyzing', 'partial',
                       'confirmed', 'failed', 'needs_normal'}
 
@@ -91,6 +99,123 @@ def scaled_rect(rect, game_bbox):
     sx, sy = (right - left) / 1920, (bottom - top) / 1080
     return (round(left + x * sx), round(top + y * sy),
             max(1, round(width * sx)), max(1, round(height * sy)))
+
+
+def daily_stats_rect(position):
+    width, height = DAILY_STATS_SIZE
+    margin = 18
+    positions = {
+        'top_left': (margin, margin),
+        'top_right': (1920 - margin - width, margin),
+        'bottom_left': (margin, 1080 - margin - height),
+        'bottom_right': (1920 - margin - width, 1080 - margin - height),
+    }
+    x, y = positions.get(position, positions['top_left'])
+    return x, y, width, height
+
+
+def log_display_options(item, size):
+    """Return in-frame HTML magnification and a matching row limit."""
+    normalized = size if size in LOG_TEXT_SCALES else 'small'
+    return LOG_TEXT_SCALES[normalized], LOG_MAX_ROWS.get(item, {}).get(normalized)
+
+
+def _display_value(value):
+    if value is None or value == '':
+        return ''
+    return str(value)
+
+
+def _chart_label(style, difficulty):
+    suffixes = {
+        'BEGINNER': 'B', 'NORMAL': 'N', 'HYPER': 'H',
+        'ANOTHER': 'A', 'LEGGENDARIA': 'L',
+    }
+    return (style or '').upper() + suffixes.get(difficulty, '')
+
+
+def _chart_color(difficulty):
+    return {
+        'ANOTHER': '#ff4444', 'BEGINNER': '#44ff44', 'NORMAL': '#4444ff',
+        'HYPER': '#ffff44', 'LEGGENDARIA': '#ff44ff',
+    }.get(difficulty, '#ffffff')
+
+
+def _katate_color(value):
+    try:
+        band = int(value)
+    except (TypeError, ValueError):
+        return '#ffffff'
+    if band == 1:
+        return '#ffffff'
+    if band <= 3:
+        return '#99ff66'
+    if band <= 5:
+        return '#66aaff'
+    if band <= 7:
+        return '#ff6666'
+    if band <= 9:
+        return '#ffeb3b'
+    return '#f8f2ff'
+
+
+def select_difficulty_rows(data):
+    """Build colored rows matching history_cursong's difficulty palette."""
+    if not data:
+        return []
+    style = data.get('style')
+    level = data.get('level')
+    difficulty = data.get('difficulty')
+    chart = _chart_label(style, difficulty)
+    heading = [
+        (f'☆{level}', '#ffeb3b'),
+        (f' {chart}', _chart_color(difficulty)),
+        ('  ', '#ffffff'),
+    ]
+    rows = []
+    if style == 'sp' and level in (11, 12):
+        clear = _display_value(data.get(f'sp{level}_clear'))
+        hard = _display_value(data.get(f'sp{level}_hard'))
+        if clear or hard:
+            rows.append(heading + [
+                ('ノマゲ ', '#ffffff'), (clear or '?', '#9ee7ff'),
+                ('  /  ', '#888888'), ('ハード ', '#ffffff'),
+                (hard or '?', '#ff86b4'),
+            ])
+    elif style == 'dp':
+        unofficial = _display_value(data.get('dp_unofficial'))
+        if unofficial:
+            rows.append(heading + [('DP非公式難易度  ', '#ffffff'),
+                                   (unofficial, '#ffffff')])
+        if level == 12:
+            ereter = [
+                (label, _display_value(data.get(key)), value_color)
+                for label, key, value_color in (
+                    ('EC', 'dp_ereter_easy', '#96ff6e'),
+                    ('HC', 'dp_ereter_hard', '#ff5069'),
+                    ('EXH', 'dp_ereter_exh', '#ffeb46'),
+                )
+            ]
+            values = [(label, value, value_color)
+                      for label, value, value_color in ereter if value]
+            if values:
+                row = [('ereter.net  ', '#e1bee7')]
+                for index, (label, value, value_color) in enumerate(values):
+                    if index:
+                        row.append(('  /  ', '#888888'))
+                    row.extend(((f'{label} ', '#ce93d8'), (value, value_color)))
+                rows.append(row)
+    katate = _display_value(data.get('katate_band'))
+    if data.get('katate_enabled') and style == 'sp' and katate:
+        rows.append([
+            ('片手難易度  ', '#ffffff'), (f'☆{level}', '#ffeb3b'),
+            (f'-{katate}', _katate_color(katate)),
+        ])
+    return rows
+
+
+def select_difficulty_lines(data):
+    return [''.join(text for text, _color in row) for row in select_difficulty_rows(data)]
 
 
 class OverlayWindow(QWidget):
@@ -162,6 +287,93 @@ class RandomLaneOverlay(OverlayWindow):
                 painter.drawText(rect, Qt.AlignCenter, ch)
 
 
+class MissingChartOverlay(OverlayWindow):
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.scale(self.width() / MISSING_CHART_RECT[2], self.height() / MISSING_CHART_RECT[3])
+        rect = QRectF(2, 2, MISSING_CHART_RECT[2] - 4, MISSING_CHART_RECT[3] - 4)
+        painter.setBrush(QColor(0, 0, 0, 205))
+        painter.setPen(QPen(QColor('#ff3030'), 4))
+        painter.drawRoundedRect(rect, 7, 7)
+        painter.setPen(QColor('#fff2a8'))
+        painter.setFont(QFont('Meiryo UI', 21, QFont.Bold))
+        painter.drawText(rect, Qt.AlignCenter, '正規譜面未登録')
+
+
+class SelectionDifficultyOverlay(OverlayWindow):
+    def __init__(self):
+        super().__init__()
+        self.rows = []
+
+    def set_data(self, data):
+        rows = select_difficulty_rows(data)
+        if rows != self.rows:
+            self.rows = rows
+            self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.scale(self.width() / SELECT_DIFFICULTY_RECT[2],
+                      self.height() / SELECT_DIFFICULTY_RECT[3])
+        rect = QRectF(1, 1, SELECT_DIFFICULTY_RECT[2] - 2, SELECT_DIFFICULTY_RECT[3] - 2)
+        painter.setBrush(QColor(8, 16, 28, 218))
+        painter.setPen(QPen(QColor('#35d9ff'), 2))
+        painter.drawRoundedRect(rect, 6, 6)
+        painter.setFont(QFont('Meiryo UI', 18, QFont.Bold))
+        line_height = 31 if len(self.rows) > 1 else 40
+        top = (SELECT_DIFFICULTY_RECT[3] - line_height * len(self.rows)) / 2
+        metrics = painter.fontMetrics()
+        for index, row in enumerate(self.rows):
+            x = 14
+            for text, color in row:
+                width = metrics.horizontalAdvance(text)
+                painter.setPen(QColor(color))
+                painter.drawText(QRectF(x, top + index * line_height, width + 3, line_height),
+                                 Qt.AlignVCenter | Qt.AlignLeft, text)
+                x += width
+
+
+class DailyStatsOverlay(OverlayWindow):
+    def __init__(self):
+        super().__init__()
+        self.data = {}
+
+    def set_data(self, data):
+        data = data or {}
+        if data != self.data:
+            self.data = dict(data)
+            self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.scale(self.width() / DAILY_STATS_SIZE[0], self.height() / DAILY_STATS_SIZE[1])
+        rect = QRectF(1, 1, DAILY_STATS_SIZE[0] - 2, DAILY_STATS_SIZE[1] - 2)
+        painter.setBrush(QColor(5, 12, 22, 210))
+        painter.setPen(QPen(QColor('#28cfff'), 2))
+        painter.drawRoundedRect(rect, 7, 7)
+        painter.setPen(QColor('#8bdfff'))
+        painter.setFont(QFont('Arial', 12, QFont.Bold))
+        painter.drawText(QRectF(12, 5, 65, 20), Qt.AlignLeft | Qt.AlignVCenter, 'TODAY')
+        values = (
+            ('PLAY', f"{int(self.data.get('playcount', 0))}"),
+            ('NOTES', f"{int(self.data.get('notes', 0)):,}"),
+            ('RATE', str(self.data.get('score_rate', '0.00%'))),
+        )
+        widths = (90, 155, 120)
+        x = 12
+        for (label, value), width in zip(values, widths):
+            painter.setPen(QColor('#a9b8c8'))
+            painter.setFont(QFont('Arial', 9, QFont.Bold))
+            painter.drawText(QRectF(x, 27, width, 14), Qt.AlignLeft | Qt.AlignVCenter, label)
+            painter.setPen(QColor('#ffffff'))
+            painter.setFont(QFont('Consolas', 20, QFont.Bold))
+            painter.drawText(QRectF(x, 40, width, 31), Qt.AlignLeft | Qt.AlignVCenter, value)
+            x += width
+
+
 class HtmlLogOverlay(OverlayWindow):
     def __init__(self, template_dir):
         install_qt_diagnostics()
@@ -211,8 +423,8 @@ class HtmlLogOverlay(OverlayWindow):
         self._source = None
         self.setWindowTitle('INFINITAS log overlay')
 
-    def set_source(self, item, port, show_lane_numbers=False):
-        source = (item, port, bool(show_lane_numbers))
+    def set_source(self, item, port, show_lane_numbers=False, max_rows=None, text_scale=1.0):
+        source = (item, port, bool(show_lane_numbers), max_rows, float(text_scale))
         if source == self._source:
             return
         self._source = source
@@ -225,7 +437,10 @@ class HtmlLogOverlay(OverlayWindow):
         query.addQueryItem('websocket_host', '127.0.0.1')
         query.addQueryItem('websocket_port', str(port))
         query.addQueryItem('show_lane_numbers', '1' if show_lane_numbers else '0')
-        if item == 'today_results':
+        query.addQueryItem('overlay_text_scale', str(text_scale))
+        if max_rows is not None:
+            query.addQueryItem('max_rows', str(max_rows))
+        elif item == 'today_results':
             query.addQueryItem('max_rows', '6')
         url.setQuery(query)
         self.view.setUrl(url)
@@ -239,6 +454,9 @@ class GameOverlay:
         self.error_callback = error_callback
         self.random_window = None
         self.log_window = None
+        self.missing_chart_window = None
+        self.difficulty_window = None
+        self.daily_stats_window = None
         self._log_failed = False
         self._target = None
         self._game_bbox = None
@@ -262,17 +480,38 @@ class GameOverlay:
             self._game_bbox = self._target.get_target_bbox()
         return self._game_bbox
 
-    def update(self, mode, state, port, capture_ready=True):
+    def update(self, mode, state, port, capture_ready=True, select_data=None, daily_stats=None):
         if self._closed:
             return
         item = visible_overlay(self.config, mode, state, capture_ready)
-        bbox = self._target_bbox() if item else None
+        select_data = select_data or {}
+        difficulty_lines = select_difficulty_lines(select_data)
+        show_missing = (
+            self.config.enable_game_overlay and capture_ready and mode == detect_mode.select
+            and self.config.overlay_missing_chart and select_data.get('missing_chart') is True
+        )
+        show_difficulty = (
+            self.config.enable_game_overlay and capture_ready and mode == detect_mode.select
+            and self.config.overlay_chart_difficulty and bool(difficulty_lines)
+        )
+        show_daily = (
+            self.config.enable_game_overlay and capture_ready and self.config.overlay_daily_stats
+        )
+        bbox = self._target_bbox() if item or show_missing or show_difficulty or show_daily else None
         if not bbox or bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
             item = None
+            show_missing = show_difficulty = show_daily = False
         if self.random_window is not None and item != 'random_lane':
             self.random_window.hide()
         if self.log_window is not None and item not in ('song_history', 'today_results'):
             self.log_window.hide()
+        for window, visible in (
+            (self.missing_chart_window, show_missing),
+            (self.difficulty_window, show_difficulty),
+            (self.daily_stats_window, show_daily),
+        ):
+            if window is not None and not visible:
+                window.hide()
         if item == 'random_lane':
             if self.random_window is None:
                 self.random_window = RandomLaneOverlay()
@@ -283,8 +522,12 @@ class GameOverlay:
             try:
                 if self.log_window is None:
                     self.log_window = HtmlLogOverlay(self.template_dir)
+                text_scale, max_rows = log_display_options(
+                    item, self.config.overlay_log_size
+                )
                 self.log_window.set_source(
-                    item, port, show_lane_numbers=self.config.overlay_show_lane_numbers
+                    item, port, show_lane_numbers=self.config.overlay_show_lane_numbers,
+                    max_rows=max_rows, text_scale=text_scale,
                 )
                 self.log_window.present(scaled_rect(LOG_RECTS[item], bbox))
             except Exception:
@@ -292,14 +535,32 @@ class GameOverlay:
                 logger.exception('Failed to initialize game log overlay')
                 if self.error_callback:
                     self.error_callback()
+        if show_missing:
+            if self.missing_chart_window is None:
+                self.missing_chart_window = MissingChartOverlay()
+            self.missing_chart_window.present(scaled_rect(MISSING_CHART_RECT, bbox))
+        if show_difficulty:
+            if self.difficulty_window is None:
+                self.difficulty_window = SelectionDifficultyOverlay()
+            self.difficulty_window.set_data(select_data)
+            self.difficulty_window.present(scaled_rect(SELECT_DIFFICULTY_RECT, bbox))
+        if show_daily:
+            if self.daily_stats_window is None:
+                self.daily_stats_window = DailyStatsOverlay()
+            self.daily_stats_window.set_data(daily_stats)
+            self.daily_stats_window.present(scaled_rect(
+                daily_stats_rect(self.config.overlay_daily_stats_position), bbox
+            ))
 
     def close(self):
         self._closed = True
-        for window in (self.random_window, self.log_window):
+        for window in (self.random_window, self.log_window, self.missing_chart_window,
+                       self.difficulty_window, self.daily_stats_window):
             if window is not None:
                 window.close()
                 window.deleteLater()
-        self.random_window = self.log_window = self._target = None
+        self.random_window = self.log_window = self.missing_chart_window = None
+        self.difficulty_window = self.daily_stats_window = self._target = None
         self._log_failed = False
         self._game_bbox = None
         self._next_target_check = 0
