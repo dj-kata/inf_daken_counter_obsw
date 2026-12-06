@@ -11,8 +11,8 @@ from PySide6.QtWidgets import QApplication, QTabWidget
 from src.classes import detect_mode
 from src.config import Config
 from src.game_overlay import (DAILY_STATS_SIZE, GameOverlay, LOG_RECTS, RANDOM_PROFILES,
-                              SELECT_DIFFICULTY_RECT, RandomLaneOverlay, daily_stats_rect,
-                              lane_colors, log_display_options, scaled_rect,
+                              SELECT_DIFFICULTY_RECT, OverlayWindow, RandomLaneOverlay, daily_stats_rect,
+                              daily_stats_values, lane_colors, log_display_options, scaled_rect,
                               select_difficulty_lines, select_difficulty_rows, valid_lane_layout,
                               visible_overlay)
 
@@ -159,6 +159,32 @@ class GameOverlayTests(unittest.TestCase):
         self.assertEqual(daily_stats_rect('bottom_left'), (18, 1080 - 18 - height, width, height))
         self.assertEqual(daily_stats_rect('bottom_right'),
                          (1920 - 18 - width, 1080 - 18 - height, width, height))
+
+    def test_daily_stats_values_never_use_commas(self):
+        self.assertEqual(daily_stats_values({
+            'playcount': 1234,
+            'notes': 567890,
+            'score_rate': '9,876.54%',
+        }), (
+            ('PLAY', '1234'),
+            ('NOTES', '567890'),
+            ('RATE', '9876.54%'),
+        ))
+
+    def test_visible_native_overlay_periodically_reasserts_topmost(self):
+        window = OverlayWindow()
+        self.addCleanup(window.deleteLater)
+        self.addCleanup(window.close)
+        set_window_pos = Mock(return_value=True)
+        user32 = Mock(SetWindowPos=set_window_pos)
+        with patch('src.game_overlay.sys.platform', 'win32'), \
+                patch('src.game_overlay.ctypes.windll', create=True) as windll, \
+                patch('src.game_overlay.time.monotonic', side_effect=(1.0, 1.5, 2.0)):
+            windll.user32 = user32
+            window.present((10, 20, 300, 80))
+            window.present((10, 20, 300, 80))
+            window.present((10, 20, 300, 80))
+        self.assertEqual(set_window_pos.call_count, 2)
 
     def test_selection_difficulty_uses_existing_chart_metadata(self):
         self.assertEqual(select_difficulty_lines({
@@ -320,6 +346,17 @@ class GameOverlayTests(unittest.TestCase):
             self.assertIsNone(manager.log_window)
             html_class.return_value.close.assert_called_once()
             html_class.return_value.deleteLater.assert_called_once()
+
+    def test_daily_stats_stays_visible_when_capture_is_temporarily_unavailable(self):
+        self.config.enable_game_overlay = True
+        manager = GameOverlay(self.config)
+        self.addCleanup(manager.close)
+        with patch.object(manager, '_target_bbox', return_value=(0, 0, 1920, 1080)):
+            manager.update(detect_mode.init, {}, 8767, capture_ready=False, daily_stats={
+                'playcount': 12, 'notes': 3456, 'score_rate': '78.90%',
+            })
+        self.assertTrue(manager.daily_stats_window.isVisible())
+        self.assertEqual(manager.daily_stats_window._desktop_rect, daily_stats_rect('top_left'))
 
     def test_lane_number_setting_is_shared_by_both_log_screens(self):
         self.config.enable_game_overlay = True

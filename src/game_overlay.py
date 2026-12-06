@@ -115,6 +115,17 @@ def daily_stats_rect(position):
     return x, y, width, height
 
 
+def daily_stats_values(data):
+    """Return overlay labels without thousands separators."""
+    data = data or {}
+    values = (
+        ('PLAY', int(data.get('playcount', 0))),
+        ('NOTES', int(data.get('notes', 0))),
+        ('RATE', data.get('score_rate', '0.00%')),
+    )
+    return tuple((label, str(value).replace(',', '')) for label, value in values)
+
+
 def log_display_options(item, size):
     """Return in-frame HTML magnification and a matching row limit."""
     normalized = size if size in LOG_TEXT_SCALES else 'small'
@@ -228,6 +239,7 @@ class OverlayWindow(QWidget):
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setFocusPolicy(Qt.NoFocus)
         self._desktop_rect = None
+        self._next_topmost_refresh = 0
         if sys.platform == 'win32':
             affinity = ctypes.windll.user32.SetWindowDisplayAffinity
             affinity.argtypes = (wintypes.HWND, wintypes.DWORD)
@@ -237,21 +249,28 @@ class OverlayWindow(QWidget):
                 logger.warning('Could not exclude game overlay from screen capture')
 
     def present(self, rect):
-        changed = self._desktop_rect != rect or not self.isVisible()
-        if not changed:
-            return
-        self._desktop_rect = rect
-        if sys.platform != 'win32':
+        geometry_changed = self._desktop_rect != rect
+        needs_show = not self.isVisible()
+        if geometry_changed:
+            self._desktop_rect = rect
+        if sys.platform != 'win32' and geometry_changed:
             self.setGeometry(*rect)
-        else:
+        elif sys.platform == 'win32' and geometry_changed:
             # SetWindowPos alone can leave QWidget's cached size (and the
             # browser viewport) at 0x0. Initialize Qt's logical size as well.
             dpr = self.devicePixelRatioF()
             self.resize(max(1, round(rect[2] / dpr)), max(1, round(rect[3] / dpr)))
-        self.show()
+        if needs_show:
+            self.show()
         if sys.platform == 'win32':
+            now = time.monotonic()
+            if not (geometry_changed or needs_show or now >= self._next_topmost_refresh):
+                return
+            self._next_topmost_refresh = now + 1.0
             # Native desktop pixels keep placement correct with mixed DPI and
-            # monitors at negative coordinates; Qt handles the resulting resize.
+            # monitors at negative coordinates. Reassert HWND_TOPMOST because
+            # fullscreen/display-mode changes can drop only the Z-order while
+            # QWidget still reports itself as visible.
             set_pos = ctypes.windll.user32.SetWindowPos
             set_pos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int,
                                 ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT)
@@ -358,11 +377,7 @@ class DailyStatsOverlay(OverlayWindow):
         painter.setPen(QColor('#8bdfff'))
         painter.setFont(QFont('Arial', 12, QFont.Bold))
         painter.drawText(QRectF(12, 5, 65, 20), Qt.AlignLeft | Qt.AlignVCenter, 'TODAY')
-        values = (
-            ('PLAY', f"{int(self.data.get('playcount', 0))}"),
-            ('NOTES', f"{int(self.data.get('notes', 0)):,}"),
-            ('RATE', str(self.data.get('score_rate', '0.00%'))),
-        )
+        values = daily_stats_values(self.data)
         widths = (90, 155, 120)
         x = 12
         for (label, value), width in zip(values, widths):
@@ -462,6 +477,7 @@ class GameOverlay:
         self._target = None
         self._game_bbox = None
         self._next_target_check = 0
+        self._daily_visibility_state = None
         self._closed = False
 
     def set_config(self, config):
@@ -495,13 +511,20 @@ class GameOverlay:
             self.config.enable_game_overlay and capture_ready and mode == detect_mode.select
             and self.config.overlay_chart_difficulty and bool(difficulty_lines)
         )
-        show_daily = (
-            self.config.enable_game_overlay and capture_ready and self.config.overlay_daily_stats
-        )
+        daily_enabled = self.config.enable_game_overlay and self.config.overlay_daily_stats
+        show_daily = daily_enabled
         bbox = self._target_bbox() if item or show_missing or show_difficulty or show_daily else None
-        if not bbox or bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
+        valid_bbox = bool(bbox and bbox[2] > bbox[0] and bbox[3] > bbox[1])
+        if not valid_bbox:
             item = None
             show_missing = show_difficulty = show_daily = False
+        daily_visibility_state = (show_daily, daily_enabled, valid_bbox)
+        if daily_visibility_state != self._daily_visibility_state:
+            logger.info(
+                'Daily stats overlay %s (enabled=%s, target=%s)',
+                'shown' if show_daily else 'hidden', daily_enabled, valid_bbox,
+            )
+            self._daily_visibility_state = daily_visibility_state
         if self.random_window is not None and item != 'random_lane':
             self.random_window.hide()
         if self.log_window is not None and item not in ('song_history', 'today_results'):
@@ -564,3 +587,4 @@ class GameOverlay:
         self._log_failed = False
         self._game_bbox = None
         self._next_target_check = 0
+        self._daily_visibility_state = None
