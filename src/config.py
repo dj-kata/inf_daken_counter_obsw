@@ -53,7 +53,8 @@ class Config:
         self.overlay_daily_stats = True
         self.overlay_daily_stats_position = "top_left"
         self.overlay_show_lane_numbers = False
-        self.overlay_log_size = "small"
+        self.overlay_song_history_size = "small"
+        self.overlay_today_results_size = "small"
         self.random_lane_detection_bands = {"1P": [55, 75], "2P": [55, 75]}
         self.spout_sender_name = "Spout_OBS_Filter"
         
@@ -163,9 +164,22 @@ class Config:
                         else "top_left"
                     )
                     self.overlay_show_lane_numbers = config_data.get("overlay_show_lane_numbers", False)
-                    log_size = config_data.get("overlay_log_size", "small")
-                    self.overlay_log_size = (
-                        log_size if log_size in ("small", "medium", "large") else "small"
+                    legacy_log_size = config_data.get("overlay_log_size", "small")
+                    if legacy_log_size not in ("small", "medium", "large"):
+                        legacy_log_size = "small"
+                    song_history_size = config_data.get(
+                        "overlay_song_history_size", legacy_log_size
+                    )
+                    today_results_size = config_data.get(
+                        "overlay_today_results_size", legacy_log_size
+                    )
+                    self.overlay_song_history_size = (
+                        song_history_size
+                        if song_history_size in ("small", "medium", "large") else "small"
+                    )
+                    self.overlay_today_results_size = (
+                        today_results_size
+                        if today_results_size in ("small", "medium", "large") else "small"
                     )
                     self.random_lane_detection_bands = self._load_random_lane_detection_bands(
                         config_data.get("random_lane_detection_bands")
@@ -290,7 +304,10 @@ class Config:
             "overlay_daily_stats": self.overlay_daily_stats,
             "overlay_daily_stats_position": self.overlay_daily_stats_position,
             "overlay_show_lane_numbers": self.overlay_show_lane_numbers,
-            "overlay_log_size": self.overlay_log_size,
+            # Keep the legacy common key for downgrade compatibility.
+            "overlay_log_size": self.overlay_song_history_size,
+            "overlay_song_history_size": self.overlay_song_history_size,
+            "overlay_today_results_size": self.overlay_today_results_size,
             "random_lane_template_folder": self.random_lane_template_folder,
             "random_lane_detection_bands": self.random_lane_detection_bands,
             "spout_sender_name": self.spout_sender_name,

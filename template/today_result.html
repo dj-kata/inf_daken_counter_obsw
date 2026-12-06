@@ -95,6 +95,10 @@
                 text-shadow: 2px 2px 0 #000;
             }
 
+            .overlay-official-level {
+                display: none;
+            }
+
             .katate-band {
                 margin-left: 3px;
             }
@@ -788,7 +792,10 @@
                 out += '<tr class="' + row_class + '">';
                 
                 // レベル
-                out += '<td class="col-level">' + level_display + '</td>';
+                out += '<td class="col-level">' +
+                       '<span class="overlay-official-level">☆' + escapeHtml(lv) + '</span>' +
+                       '<span class="normal-level-display">' + level_display + '</span>' +
+                       '</td>';
                 
                 // ランプ
                 out += '<td class="col-lamp">' + lamp_html + '</td>';

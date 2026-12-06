@@ -461,14 +461,17 @@ class ConfigDialog(QDialog):
         format_layout = QVBoxLayout(self.overlay_log_format_group)
         self.overlay_show_lane_numbers_check = QCheckBox(self.ui.overlay.show_lane_numbers)
         format_layout.addWidget(self.overlay_show_lane_numbers_check)
-        size_row = QHBoxLayout()
-        size_row.addWidget(QLabel(self.ui.overlay.log_size))
-        self.overlay_log_size_combo = QComboBox()
-        for key in ('small', 'medium', 'large'):
-            self.overlay_log_size_combo.addItem(getattr(self.ui.overlay, 'size_' + key), key)
-        size_row.addWidget(self.overlay_log_size_combo)
-        size_row.addStretch()
-        format_layout.addLayout(size_row)
+        self.overlay_log_size_combos = {}
+        for item in ('song_history', 'today_results'):
+            size_row = QHBoxLayout()
+            size_row.addWidget(QLabel(getattr(self.ui.overlay, item + '_size')))
+            combo = QComboBox()
+            for key in ('small', 'medium', 'large'):
+                combo.addItem(getattr(self.ui.overlay, 'size_' + key), key)
+            self.overlay_log_size_combos[item] = combo
+            size_row.addWidget(combo)
+            size_row.addStretch()
+            format_layout.addLayout(size_row)
         layout.addWidget(self.overlay_log_format_group)
         help_label = QLabel(self.ui.overlay.help)
         help_label.setWordWrap(True)
@@ -1003,8 +1006,9 @@ class ConfigDialog(QDialog):
         self.overlay_items_group.setEnabled(self.config.enable_game_overlay)
         self.overlay_log_format_group.setEnabled(self.config.enable_game_overlay)
         self.overlay_show_lane_numbers_check.setChecked(self.config.overlay_show_lane_numbers)
-        log_size_index = self.overlay_log_size_combo.findData(self.config.overlay_log_size)
-        self.overlay_log_size_combo.setCurrentIndex(max(0, log_size_index))
+        for item, combo in self.overlay_log_size_combos.items():
+            size_index = combo.findData(getattr(self.config, 'overlay_' + item + '_size'))
+            combo.setCurrentIndex(max(0, size_index))
         for key, check in self.overlay_item_checks.items():
             check.setChecked(getattr(self.config, 'overlay_' + key))
         position_index = self.overlay_daily_stats_position_combo.findData(
@@ -1137,7 +1141,8 @@ class ConfigDialog(QDialog):
         self.config.enable_music_select_score_import = self.enable_music_select_score_import_check.isChecked()
         self.config.enable_game_overlay = self.enable_game_overlay_check.isChecked()
         self.config.overlay_show_lane_numbers = self.overlay_show_lane_numbers_check.isChecked()
-        self.config.overlay_log_size = self.overlay_log_size_combo.currentData() or 'small'
+        for item, combo in self.overlay_log_size_combos.items():
+            setattr(self.config, 'overlay_' + item + '_size', combo.currentData() or 'small')
         for key, check in self.overlay_item_checks.items():
             setattr(self.config, 'overlay_' + key, check.isChecked())
         self.config.overlay_daily_stats_position = (

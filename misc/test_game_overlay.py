@@ -49,8 +49,15 @@ class GameOverlayTests(unittest.TestCase):
         self.assertTrue(saved.overlay_chart_difficulty)
         self.assertTrue(saved.overlay_daily_stats)
         self.assertEqual(saved.overlay_daily_stats_position, 'top_left')
-        self.assertEqual(saved.overlay_log_size, 'small')
+        self.assertEqual(saved.overlay_song_history_size, 'small')
+        self.assertEqual(saved.overlay_today_results_size, 'small')
         self.assertTrue(saved.overlay_show_lane_numbers)
+        Path(self.config.config_file).write_text(
+            '{"overlay_log_size": "medium"}', encoding='utf-8'
+        )
+        migrated = Config(self.config.config_file)
+        self.assertEqual(migrated.overlay_song_history_size, 'medium')
+        self.assertEqual(migrated.overlay_today_results_size, 'medium')
 
     def test_dialog_both_languages_apply_and_cancel(self):
         from src.config_dialog import ConfigDialog
@@ -60,7 +67,8 @@ class GameOverlayTests(unittest.TestCase):
                 self.config.enable_game_overlay = False
                 self.config.overlay_random_lane = True
                 self.config.overlay_show_lane_numbers = False
-                self.config.overlay_log_size = 'small'
+                self.config.overlay_song_history_size = 'small'
+                self.config.overlay_today_results_size = 'small'
                 dialog = ConfigDialog(self.config)
                 self.addCleanup(dialog.deleteLater)
                 tabs = dialog.findChild(QTabWidget)
@@ -75,13 +83,17 @@ class GameOverlayTests(unittest.TestCase):
                 self.assertTrue(dialog.overlay_log_format_group.isEnabled())
                 dialog.overlay_item_checks['random_lane'].setChecked(False)
                 dialog.overlay_show_lane_numbers_check.setChecked(True)
-                dialog.overlay_log_size_combo.setCurrentIndex(
-                    dialog.overlay_log_size_combo.findData('large')
+                dialog.overlay_log_size_combos['song_history'].setCurrentIndex(
+                    dialog.overlay_log_size_combos['song_history'].findData('large')
+                )
+                dialog.overlay_log_size_combos['today_results'].setCurrentIndex(
+                    dialog.overlay_log_size_combos['today_results'].findData('medium')
                 )
                 dialog.reject()
                 self.assertFalse(self.config.enable_game_overlay)
                 self.assertFalse(self.config.overlay_show_lane_numbers)
-                self.assertEqual(self.config.overlay_log_size, 'small')
+                self.assertEqual(self.config.overlay_song_history_size, 'small')
+                self.assertEqual(self.config.overlay_today_results_size, 'small')
                 self.assertEqual(Path(self.config.config_file).read_bytes(), original)
                 dialog.accept()
                 saved = Config(self.config.config_file)
@@ -89,7 +101,8 @@ class GameOverlayTests(unittest.TestCase):
                 self.assertFalse(saved.overlay_random_lane)
                 self.assertTrue(saved.overlay_song_history)
                 self.assertTrue(saved.overlay_show_lane_numbers)
-                self.assertEqual(saved.overlay_log_size, 'large')
+                self.assertEqual(saved.overlay_song_history_size, 'large')
+                self.assertEqual(saved.overlay_today_results_size, 'medium')
                 reopened = ConfigDialog(saved)
                 self.addCleanup(reopened.deleteLater)
                 reopened.enable_game_overlay_check.setChecked(False)
@@ -189,6 +202,44 @@ class GameOverlayTests(unittest.TestCase):
         self.assertEqual(log_display_options('today_results', 'medium'), (1.25, 5))
         self.assertEqual(log_display_options('today_results', 'large'), (1.5, 4))
 
+    def test_compact_today_log_hides_bpi_and_keeps_text_options(self):
+        script = (Path(__file__).resolve().parents[1] / 'template' / 'game_overlay.js').read_text(
+            encoding='utf-8'
+        )
+        template = (Path(__file__).resolve().parents[1] / 'template' / 'today_result.html').read_text(
+            encoding='utf-8'
+        )
+        self.assertIn('td.col-bpi { display: none !important; }', script)
+        self.assertIn('.lane-option-original { display: inline !important; }', script)
+        self.assertIn('.lane-option-numbers { display: none !important; }', script)
+        self.assertIn('td.col-level .normal-level-display', script)
+        self.assertIn('td.col-level .overlay-official-level', script)
+        self.assertIn('<span class="overlay-official-level">☆', template)
+        self.assertIn('<span class="normal-level-display">', template)
+
+    def test_sized_history_changes_only_result_row_fonts(self):
+        script = (Path(__file__).resolve().parents[1] / 'template' / 'game_overlay.js').read_text(
+            encoding='utf-8'
+        )
+        self.assertIn('sizedHistoryRows = !isTodayResults && textScale > 1', script)
+        self.assertIn('.game-overlay-history-rows #result td {', script)
+        self.assertIn('font-size: ${24 * textScale}px !important;', script)
+        self.assertIn('overflow: visible !important; text-overflow: clip !important;', script)
+        self.assertIn('.game-overlay-history-rows #result td:nth-child(1) {', script)
+        self.assertIn('width: ${200 * textScale}px !important;', script)
+        self.assertIn('width: ${40 * textScale}px !important;', script)
+        self.assertIn('width: ${180 * textScale}px !important;', script)
+        self.assertNotIn(
+            '.game-overlay-history-rows #result td {\n'
+            '            overflow: hidden', script
+        )
+        self.assertNotIn(
+            '.game-overlay-history-rows #result .option-text {\n'
+            '            display: block !important; overflow: hidden', script
+        )
+        self.assertNotIn('.game-overlay-history-rows .title-card', script)
+        self.assertNotIn('.game-overlay-history-rows .best-section', script)
+
     def test_log_rectangles_stay_inside_marked_screen_areas(self):
         for item, safe in (('song_history', (559, 353, 1352, 952)),
                            ('today_results', (18, 611, 590, 799))):
@@ -281,7 +332,8 @@ class GameOverlayTests(unittest.TestCase):
 
     def test_log_size_setting_applies_to_result_and_selection_logs(self):
         self.config.enable_game_overlay = True
-        self.config.overlay_log_size = 'large'
+        self.config.overlay_song_history_size = 'large'
+        self.config.overlay_today_results_size = 'medium'
         manager = GameOverlay(self.config)
         self.addCleanup(manager.close)
         with patch.object(manager, '_target_bbox', return_value=(0, 0, 1920, 1080)), \
@@ -293,7 +345,7 @@ class GameOverlayTests(unittest.TestCase):
             html_class.return_value.present.assert_called_with(LOG_RECTS['song_history'])
             manager.update(detect_mode.select, {}, 8767)
             html_class.return_value.set_source.assert_called_with(
-                'today_results', 8767, show_lane_numbers=False, max_rows=4, text_scale=1.5
+                'today_results', 8767, show_lane_numbers=False, max_rows=5, text_scale=1.25
             )
             html_class.return_value.present.assert_called_with(LOG_RECTS['today_results'])
 

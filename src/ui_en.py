@@ -140,7 +140,8 @@ class UIText:
         position_bottom_right = 'Bottom right'
         log_format = 'Log format (song selection and results)'
         show_lane_numbers = 'Show lane numbers when the mapping is known'
-        log_size = 'Text size:'
+        song_history_size = 'Song history text size:'
+        today_results_size = "Today's play log text size:"
         size_small = 'Small'
         size_medium = 'Medium'
         size_large = 'Large'

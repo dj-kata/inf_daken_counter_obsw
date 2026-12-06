@@ -522,9 +522,8 @@ class GameOverlay:
             try:
                 if self.log_window is None:
                     self.log_window = HtmlLogOverlay(self.template_dir)
-                text_scale, max_rows = log_display_options(
-                    item, self.config.overlay_log_size
-                )
+                size = getattr(self.config, 'overlay_' + item + '_size')
+                text_scale, max_rows = log_display_options(item, size)
                 self.log_window.set_source(
                     item, port, show_lane_numbers=self.config.overlay_show_lane_numbers,
                     max_rows=max_rows, text_scale=text_scale,
