@@ -46,7 +46,8 @@ LOG_RECTS = {
     'today_results': (22, 615, 564, 180),
 }
 MISSING_CHART_RECT = (925, 407, 305, 80)
-SELECT_DIFFICULTY_RECT = (665, 495, 565, 82)
+# Between the clear-rate bar and rival-score panel on the selection screen.
+SELECT_DIFFICULTY_RECT = (628, 667, 620, 80)
 DAILY_STATS_SIZE = (390, 78)
 LOG_TEXT_SCALES = {'small': 1.0, 'medium': 1.25, 'large': 1.5}
 LOG_MAX_ROWS = {

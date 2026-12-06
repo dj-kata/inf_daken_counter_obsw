@@ -250,11 +250,15 @@ class GameOverlayTests(unittest.TestCase):
                 self.assertLessEqual(x + width, safe[2])
                 self.assertLessEqual(y + height, safe[3])
 
-    def test_difficulty_panel_sits_below_missing_chart_without_overlap(self):
-        warning_x, warning_y, warning_w, warning_h = (925, 407, 305, 80)
-        difficulty_x, difficulty_y, difficulty_w, _ = SELECT_DIFFICULTY_RECT
+    def test_difficulty_panel_matches_marked_area_without_overlap(self):
+        _, warning_y, _, warning_h = (925, 407, 305, 80)
+        difficulty_x, difficulty_y, difficulty_w, difficulty_h = SELECT_DIFFICULTY_RECT
+        today_x, _, today_w, _ = LOG_RECTS['today_results']
+        self.assertEqual(SELECT_DIFFICULTY_RECT, (628, 667, 620, 80))
         self.assertGreaterEqual(difficulty_y, warning_y + warning_h + 8)
-        self.assertEqual(difficulty_x + difficulty_w, warning_x + warning_w)
+        self.assertLessEqual(today_x + today_w, difficulty_x)
+        self.assertLessEqual(difficulty_x + difficulty_w, 1248)
+        self.assertLessEqual(difficulty_y + difficulty_h, 747)
 
     def test_random_panels_stay_beside_scratch_below_note_field(self):
         # Full HD keyboard interiors measured from both 1P layouts and 2P.
