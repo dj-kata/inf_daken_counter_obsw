@@ -12,7 +12,8 @@ from src.classes import detect_mode
 from src.config import Config
 from src.game_overlay import (DAILY_STATS_SIZE, GameOverlay, LOG_RECTS, RANDOM_PROFILES,
                               SELECT_DIFFICULTY_RECT, OverlayWindow, RandomLaneOverlay, daily_stats_rect,
-                              daily_stats_values, lane_colors, log_display_options, scaled_rect,
+                              daily_stats_period_matches, daily_stats_values, lane_colors,
+                              log_display_options, scaled_rect,
                               select_difficulty_lines, select_difficulty_rows, valid_lane_layout,
                               visible_overlay)
 
@@ -39,6 +40,7 @@ class GameOverlayTests(unittest.TestCase):
         config.enable_game_overlay = True
         config.overlay_song_history = False
         config.overlay_show_lane_numbers = True
+        config.overlay_daily_stats_period = 'non_play'
         config.save_config()
         saved = Config(config.config_file)
         self.assertTrue(saved.enable_game_overlay)
@@ -49,15 +51,18 @@ class GameOverlayTests(unittest.TestCase):
         self.assertTrue(saved.overlay_chart_difficulty)
         self.assertTrue(saved.overlay_daily_stats)
         self.assertEqual(saved.overlay_daily_stats_position, 'top_left')
+        self.assertEqual(saved.overlay_daily_stats_period, 'non_play')
         self.assertEqual(saved.overlay_song_history_size, 'small')
         self.assertEqual(saved.overlay_today_results_size, 'small')
         self.assertTrue(saved.overlay_show_lane_numbers)
         Path(self.config.config_file).write_text(
-            '{"overlay_log_size": "medium"}', encoding='utf-8'
+            '{"overlay_log_size": "medium", "overlay_daily_stats_period": "invalid"}',
+            encoding='utf-8'
         )
         migrated = Config(self.config.config_file)
         self.assertEqual(migrated.overlay_song_history_size, 'medium')
         self.assertEqual(migrated.overlay_today_results_size, 'medium')
+        self.assertEqual(migrated.overlay_daily_stats_period, 'always')
 
     def test_dialog_both_languages_apply_and_cancel(self):
         from src.config_dialog import ConfigDialog
@@ -69,6 +74,7 @@ class GameOverlayTests(unittest.TestCase):
                 self.config.overlay_show_lane_numbers = False
                 self.config.overlay_song_history_size = 'small'
                 self.config.overlay_today_results_size = 'small'
+                self.config.overlay_daily_stats_period = 'always'
                 dialog = ConfigDialog(self.config)
                 self.addCleanup(dialog.deleteLater)
                 tabs = dialog.findChild(QTabWidget)
@@ -89,11 +95,15 @@ class GameOverlayTests(unittest.TestCase):
                 dialog.overlay_log_size_combos['today_results'].setCurrentIndex(
                     dialog.overlay_log_size_combos['today_results'].findData('medium')
                 )
+                dialog.overlay_daily_stats_period_combo.setCurrentIndex(
+                    dialog.overlay_daily_stats_period_combo.findData('result_only')
+                )
                 dialog.reject()
                 self.assertFalse(self.config.enable_game_overlay)
                 self.assertFalse(self.config.overlay_show_lane_numbers)
                 self.assertEqual(self.config.overlay_song_history_size, 'small')
                 self.assertEqual(self.config.overlay_today_results_size, 'small')
+                self.assertEqual(self.config.overlay_daily_stats_period, 'always')
                 self.assertEqual(Path(self.config.config_file).read_bytes(), original)
                 dialog.accept()
                 saved = Config(self.config.config_file)
@@ -103,6 +113,7 @@ class GameOverlayTests(unittest.TestCase):
                 self.assertTrue(saved.overlay_show_lane_numbers)
                 self.assertEqual(saved.overlay_song_history_size, 'large')
                 self.assertEqual(saved.overlay_today_results_size, 'medium')
+                self.assertEqual(saved.overlay_daily_stats_period, 'result_only')
                 reopened = ConfigDialog(saved)
                 self.addCleanup(reopened.deleteLater)
                 reopened.enable_game_overlay_check.setChecked(False)
@@ -170,6 +181,19 @@ class GameOverlayTests(unittest.TestCase):
             ('NOTES', '567890'),
             ('RATE', '9876.54%'),
         ))
+
+    def test_daily_stats_periods(self):
+        modes = tuple(detect_mode)
+        self.assertTrue(all(daily_stats_period_matches('always', mode) for mode in modes))
+        self.assertEqual(
+            [mode for mode in modes if daily_stats_period_matches('non_play', mode)],
+            [mode for mode in modes if mode != detect_mode.play],
+        )
+        self.assertEqual(
+            [mode for mode in modes if daily_stats_period_matches('result_only', mode)],
+            [detect_mode.result],
+        )
+        self.assertTrue(daily_stats_period_matches('unknown', detect_mode.play))
 
     def test_visible_native_overlay_periodically_reasserts_topmost(self):
         window = OverlayWindow()
@@ -357,6 +381,23 @@ class GameOverlayTests(unittest.TestCase):
             })
         self.assertTrue(manager.daily_stats_window.isVisible())
         self.assertEqual(manager.daily_stats_window._desktop_rect, daily_stats_rect('top_left'))
+
+    def test_daily_stats_period_is_applied(self):
+        self.config.enable_game_overlay = True
+        self.config.overlay_daily_stats_period = 'non_play'
+        manager = GameOverlay(self.config)
+        self.addCleanup(manager.close)
+        with patch.object(manager, '_target_bbox', return_value=(0, 0, 1920, 1080)), \
+                patch('src.game_overlay.HtmlLogOverlay'):
+            manager.update(detect_mode.select, {}, 8767)
+            self.assertTrue(manager.daily_stats_window.isVisible())
+            manager.update(detect_mode.play, {}, 8767)
+            self.assertFalse(manager.daily_stats_window.isVisible())
+            self.config.overlay_daily_stats_period = 'result_only'
+            manager.update(detect_mode.select, {}, 8767)
+            self.assertFalse(manager.daily_stats_window.isVisible())
+            manager.update(detect_mode.result, {}, 8767)
+            self.assertTrue(manager.daily_stats_window.isVisible())
 
     def test_lane_number_setting_is_shared_by_both_log_screens(self):
         self.config.enable_game_overlay = True

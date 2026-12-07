@@ -453,8 +453,21 @@ class ConfigDialog(QDialog):
         position_row.addWidget(self.overlay_daily_stats_position_combo)
         position_row.addStretch()
         items_layout.addLayout(position_row)
+        period_row = QHBoxLayout()
+        period_row.addWidget(QLabel(self.ui.overlay.daily_stats_period))
+        self.overlay_daily_stats_period_combo = QComboBox()
+        for key in ('always', 'non_play', 'result_only'):
+            self.overlay_daily_stats_period_combo.addItem(
+                getattr(self.ui.overlay, 'period_' + key), key
+            )
+        period_row.addWidget(self.overlay_daily_stats_period_combo)
+        period_row.addStretch()
+        items_layout.addLayout(period_row)
         self.overlay_item_checks['daily_stats'].toggled.connect(
             self.overlay_daily_stats_position_combo.setEnabled
+        )
+        self.overlay_item_checks['daily_stats'].toggled.connect(
+            self.overlay_daily_stats_period_combo.setEnabled
         )
         layout.addWidget(self.overlay_items_group)
         self.overlay_log_format_group = QGroupBox(self.ui.overlay.log_format)
@@ -1016,6 +1029,11 @@ class ConfigDialog(QDialog):
         )
         self.overlay_daily_stats_position_combo.setCurrentIndex(max(0, position_index))
         self.overlay_daily_stats_position_combo.setEnabled(self.config.overlay_daily_stats)
+        period_index = self.overlay_daily_stats_period_combo.findData(
+            self.config.overlay_daily_stats_period
+        )
+        self.overlay_daily_stats_period_combo.setCurrentIndex(max(0, period_index))
+        self.overlay_daily_stats_period_combo.setEnabled(self.config.overlay_daily_stats)
         self.enable_random_lane_analysis_check.setChecked(
             bool(getattr(self.config, 'enable_random_lane_analysis', False))
         )
@@ -1147,6 +1165,9 @@ class ConfigDialog(QDialog):
             setattr(self.config, 'overlay_' + key, check.isChecked())
         self.config.overlay_daily_stats_position = (
             self.overlay_daily_stats_position_combo.currentData() or 'top_left'
+        )
+        self.config.overlay_daily_stats_period = (
+            self.overlay_daily_stats_period_combo.currentData() or 'always'
         )
         self.config.enable_random_lane_analysis = self.enable_random_lane_analysis_check.isChecked()
         self.config.random_lane_detection_bands = {

@@ -126,6 +126,14 @@ def daily_stats_values(data):
     return tuple((label, str(value).replace(',', '')) for label, value in values)
 
 
+def daily_stats_period_matches(period, mode):
+    if period == 'result_only':
+        return mode == detect_mode.result
+    if period == 'non_play':
+        return mode != detect_mode.play
+    return True
+
+
 def log_display_options(item, size):
     """Return in-frame HTML magnification and a matching row limit."""
     normalized = size if size in LOG_TEXT_SCALES else 'small'
@@ -512,17 +520,24 @@ class GameOverlay:
             and self.config.overlay_chart_difficulty and bool(difficulty_lines)
         )
         daily_enabled = self.config.enable_game_overlay and self.config.overlay_daily_stats
-        show_daily = daily_enabled
-        bbox = self._target_bbox() if item or show_missing or show_difficulty or show_daily else None
+        daily_period = getattr(self.config, 'overlay_daily_stats_period', 'always')
+        period_matches = daily_stats_period_matches(daily_period, mode)
+        show_daily = daily_enabled and period_matches
+        target_checked = bool(item or show_missing or show_difficulty or show_daily)
+        bbox = self._target_bbox() if target_checked else None
         valid_bbox = bool(bbox and bbox[2] > bbox[0] and bbox[3] > bbox[1])
         if not valid_bbox:
             item = None
             show_missing = show_difficulty = show_daily = False
-        daily_visibility_state = (show_daily, daily_enabled, valid_bbox)
+        daily_visibility_state = (
+            show_daily, daily_enabled, daily_period, mode, period_matches,
+            valid_bbox if target_checked else None,
+        )
         if daily_visibility_state != self._daily_visibility_state:
             logger.info(
-                'Daily stats overlay %s (enabled=%s, target=%s)',
-                'shown' if show_daily else 'hidden', daily_enabled, valid_bbox,
+                'Daily stats overlay %s (enabled=%s, period=%s, mode=%s, target=%s)',
+                'shown' if show_daily else 'hidden', daily_enabled, daily_period,
+                mode.name, valid_bbox if target_checked else 'not checked',
             )
             self._daily_visibility_state = daily_visibility_state
         if self.random_window is not None and item != 'random_lane':

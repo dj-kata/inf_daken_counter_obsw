@@ -132,8 +132,12 @@ class UIText:
         today_results = "Today's play log (song selection)"
         missing_chart = 'Missing REGULAR chart warning (song selection)'
         chart_difficulty = 'Non-official difficulty display (song selection)'
-        daily_stats = "Today's plays, notes, and score rate (always)"
+        daily_stats = "Today's plays, notes, and score rate"
         daily_stats_position = "Today's stats position:"
+        daily_stats_period = "Today's stats display timing:"
+        period_always = 'Always'
+        period_non_play = 'Except during play'
+        period_result_only = 'Result screen only'
         position_top_left = 'Top left'
         position_top_right = 'Top right'
         position_bottom_left = 'Bottom left'

@@ -52,6 +52,7 @@ class Config:
         self.overlay_chart_difficulty = True
         self.overlay_daily_stats = True
         self.overlay_daily_stats_position = "top_left"
+        self.overlay_daily_stats_period = "always"
         self.overlay_show_lane_numbers = False
         self.overlay_song_history_size = "small"
         self.overlay_today_results_size = "small"
@@ -162,6 +163,10 @@ class Config:
                     self.overlay_daily_stats_position = (
                         position if position in ("top_left", "top_right", "bottom_left", "bottom_right")
                         else "top_left"
+                    )
+                    period = config_data.get("overlay_daily_stats_period", "always")
+                    self.overlay_daily_stats_period = (
+                        period if period in ("always", "non_play", "result_only") else "always"
                     )
                     self.overlay_show_lane_numbers = config_data.get("overlay_show_lane_numbers", False)
                     legacy_log_size = config_data.get("overlay_log_size", "small")
@@ -303,6 +308,7 @@ class Config:
             "overlay_chart_difficulty": self.overlay_chart_difficulty,
             "overlay_daily_stats": self.overlay_daily_stats,
             "overlay_daily_stats_position": self.overlay_daily_stats_position,
+            "overlay_daily_stats_period": self.overlay_daily_stats_period,
             "overlay_show_lane_numbers": self.overlay_show_lane_numbers,
             # Keep the legacy common key for downgrade compatibility.
             "overlay_log_size": self.overlay_song_history_size,
