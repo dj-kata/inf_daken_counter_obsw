@@ -1,5 +1,6 @@
 """Run: QT_QPA_PLATFORM=offscreen .codex-venv/bin/python -B -m unittest misc.test_game_overlay"""
 
+import inspect
 from pathlib import Path
 import tempfile
 import unittest
@@ -10,8 +11,9 @@ from PySide6.QtWidgets import QApplication, QTabWidget
 
 from src.classes import detect_mode
 from src.config import Config
-from src.game_overlay import (DAILY_STATS_SIZE, GameOverlay, LOG_RECTS, RANDOM_PROFILES,
-                              SELECT_DIFFICULTY_RECT, OverlayWindow, RandomLaneOverlay, daily_stats_rect,
+from src.game_overlay import (DAILY_STATS_SIZE, DailyStatsOverlay, GameOverlay, LOG_RECTS,
+                              RANDOM_PROFILES, SELECT_DIFFICULTY_RECT, OverlayWindow,
+                              RandomLaneOverlay, daily_stats_rect,
                               daily_stats_period_matches, daily_stats_values, lane_colors,
                               log_display_options, scaled_rect,
                               select_difficulty_lines, select_difficulty_rows, valid_lane_layout,
@@ -165,6 +167,7 @@ class GameOverlayTests(unittest.TestCase):
 
     def test_daily_stats_positions_are_inside_all_four_corners(self):
         width, height = DAILY_STATS_SIZE
+        self.assertEqual(DAILY_STATS_SIZE, (390, 58))
         self.assertEqual(daily_stats_rect('top_left'), (18, 18, width, height))
         self.assertEqual(daily_stats_rect('top_right'), (1920 - 18 - width, 18, width, height))
         self.assertEqual(daily_stats_rect('bottom_left'), (18, 1080 - 18 - height, width, height))
@@ -181,6 +184,9 @@ class GameOverlayTests(unittest.TestCase):
             ('NOTES', '567890'),
             ('RATE', '9876.54%'),
         ))
+
+    def test_daily_stats_has_no_today_heading(self):
+        self.assertNotIn("'TODAY'", inspect.getsource(DailyStatsOverlay.paintEvent))
 
     def test_daily_stats_periods(self):
         modes = tuple(detect_mode)

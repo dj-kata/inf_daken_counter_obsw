@@ -48,7 +48,7 @@ LOG_RECTS = {
 MISSING_CHART_RECT = (925, 407, 305, 80)
 # Between the clear-rate bar and rival-score panel on the selection screen.
 SELECT_DIFFICULTY_RECT = (628, 667, 620, 80)
-DAILY_STATS_SIZE = (390, 78)
+DAILY_STATS_SIZE = (390, 58)
 LOG_TEXT_SCALES = {'small': 1.0, 'medium': 1.25, 'large': 1.5}
 LOG_MAX_ROWS = {
     'song_history': {'medium': 16, 'large': 13},
@@ -382,19 +382,16 @@ class DailyStatsOverlay(OverlayWindow):
         painter.setBrush(QColor(5, 12, 22, 210))
         painter.setPen(QPen(QColor('#28cfff'), 2))
         painter.drawRoundedRect(rect, 7, 7)
-        painter.setPen(QColor('#8bdfff'))
-        painter.setFont(QFont('Arial', 12, QFont.Bold))
-        painter.drawText(QRectF(12, 5, 65, 20), Qt.AlignLeft | Qt.AlignVCenter, 'TODAY')
         values = daily_stats_values(self.data)
         widths = (90, 155, 120)
         x = 12
         for (label, value), width in zip(values, widths):
             painter.setPen(QColor('#a9b8c8'))
             painter.setFont(QFont('Arial', 9, QFont.Bold))
-            painter.drawText(QRectF(x, 27, width, 14), Qt.AlignLeft | Qt.AlignVCenter, label)
+            painter.drawText(QRectF(x, 7, width, 14), Qt.AlignLeft | Qt.AlignVCenter, label)
             painter.setPen(QColor('#ffffff'))
             painter.setFont(QFont('Consolas', 20, QFont.Bold))
-            painter.drawText(QRectF(x, 40, width, 31), Qt.AlignLeft | Qt.AlignVCenter, value)
+            painter.drawText(QRectF(x, 20, width, 31), Qt.AlignLeft | Qt.AlignVCenter, value)
             x += width
 
 
