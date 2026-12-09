@@ -4,11 +4,12 @@ import math
 import os
 import sys
 import re
-from PIL import Image
-import numpy as np
-import imagehash
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from PIL.Image import Image as PILImage
 
 sys.path.append("infnotebook")
 from src.logger import get_logger
@@ -16,9 +17,6 @@ from src.logger import get_logger
 logger = get_logger(__name__)
 
 # 各クラスから使う共通の関数をここで定義しておく
-
-# UIの型チェック用
-from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from src.ui_jp import UIText
@@ -208,7 +206,7 @@ def convert_side(side: str) -> result_side:
     return _SIDE_MAP.get(side)
 
 
-def cut_rival_area(img: Image, side: result_side) -> Image:
+def cut_rival_area(img: "PILImage", side: result_side) -> "PILImage":
     """ライバルエリアをカットする"""
     w = 1360  # 出力サイズ
     if side == result_side._1p:
@@ -217,8 +215,12 @@ def cut_rival_area(img: Image, side: result_side) -> Image:
         return img.crop((1920 - w, 0, 1920, 1080))
 
 
-def mosaic_rival_area(img: Image, side: result_side) -> Image:
+def mosaic_rival_area(img: "PILImage", side: result_side) -> "PILImage":
     """ライバルエリアをぼかす"""
+    from PIL import Image
+    import imagehash
+    import numpy as np
+
     img_array = np.array(img)
     if side == result_side._1p:  # ライバルエリアが右側
         sx = 1375
@@ -242,8 +244,12 @@ def mosaic_rival_area(img: Image, side: result_side) -> Image:
     return Image.fromarray(img_array)
 
 
-def mosaic_other_rival_names(img: Image, side: result_side) -> Image:
+def mosaic_other_rival_names(img: "PILImage", side: result_side) -> "PILImage":
     """挑戦状及びターゲットスコアにおけるライバル名を隠す"""
+    from PIL import Image
+    import imagehash
+    import numpy as np
+
     img_array = np.array(img)
     if side == result_side._1p:  # ライバルエリアが右側
         det_rival_sx = 42

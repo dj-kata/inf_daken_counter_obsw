@@ -225,6 +225,13 @@ def select_difficulty_rows(data):
                         row.append(('  /  ', '#888888'))
                     row.extend(((f'{label} ', '#ce93d8'), (value, value_color)))
                 rows.append(row)
+    sp_level_clear = _display_value(data.get('sp_level_clear'))
+    if (data.get('sp_level_enabled') and style == 'sp'
+            and level in (9, 10) and sp_level_clear):
+        rows.append(heading + [
+            ('ノマゲ以下難易度  ', '#ffffff'),
+            (sp_level_clear, '#9ee7ff'),
+        ])
     katate = _display_value(data.get('katate_band'))
     if data.get('katate_enabled') and style == 'sp' and katate:
         rows.append([

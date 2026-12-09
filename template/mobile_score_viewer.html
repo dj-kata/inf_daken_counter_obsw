@@ -2521,6 +2521,7 @@
     }
     function levelHtml(item) {
       const difficulty = String(item.difficulty || "");
+      const spLevelClear = item.enable_sp_level_difficulty_display ? String(item.sp_level_clear || "") : "";
       if (isDpChart(item)) {
         return `<span class="lv-token">☆${escapeText(item.lv || "")}</span>${item.dp_unofficial_lv ? ` <span class="dp-unofficial">${escapeText(item.dp_unofficial_lv)}</span>` : ""}`;
       }
@@ -2529,6 +2530,9 @@
       const hard = item.sp_12hard || "";
       if (isSp12 && (clear || hard)) {
         return `<span class="unofficial-lv"><span class="unofficial-easy">${escapeText(clear || "?")}</span><span class="unofficial-sep">/</span><span class="unofficial-hard">${escapeText(hard || "?")}</span></span>`;
+      }
+      if (spLevelClear) {
+        return `<span class="lv-token">Lv${escapeText(item.lv || "")}</span>-<span class="unofficial-easy">${escapeText(spLevelClear)}</span>`;
       }
       return `<span class="lv-token">Lv${escapeText(item.lv || "")}</span>`;
     }
@@ -2545,6 +2549,8 @@
       if (!lv) return "";
       const band = String(item.katate_band || "");
       if (item.enable_katate_difficulty_display && band) return `☆${lv}-${band}`;
+      const spLevelClear = String(item.sp_level_clear || "");
+      if (item.enable_sp_level_difficulty_display && spLevelClear) return `☆${lv}-${spLevelClear}`;
       return `☆${lv}`;
     }
     function levelMarkerHtml(item) {

@@ -666,6 +666,8 @@
                 var katate_band = item.katate_band || '';
                 var enable_katate = Boolean(item.enable_katate_difficulty_display || data.enable_katate_difficulty_display);
                 var has_katate_display = enable_katate && Boolean(katate_band);
+                var sp_level_clear = item.sp_level_clear || '';
+                var enable_sp_level = Boolean(item.enable_sp_level_difficulty_display || data.enable_sp_level_difficulty_display);
                 var score_delta = score - pre_score;
                 var bp_delta = bp - pre_bp;
                 var has_score_update = score > pre_score;
@@ -756,6 +758,9 @@
                 
                 // レベル表示（SP☆12地力表対応）
                 var level_display = formatLevelWithKatate(lv, katate_band, enable_katate);
+                if (enable_sp_level && sp_level_clear) {
+                    level_display += '-<span class="sp12-clear">' + sp_level_clear + '</span>';
+                }
                 if (!has_katate_display && (sp_12clear || sp_12hard)) {
                     var clear_text = sp_12clear || '?';
                     var hard_text = sp_12hard || '?';

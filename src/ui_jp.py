@@ -234,6 +234,8 @@ class UIText:
         katate_group = '片手難易度表'
         enable_katate_difficulty_display = '片手難易度を表示する'
         enable_katate_tweet_grouping = 'ツイートのレベル別集計を片手難易度ごとに分ける'
+        sp_level_group = 'SP☆9・☆10 ノマゲ以下クリア難易度表'
+        enable_sp_level_difficulty_display = 'SP☆9・☆10のノマゲ以下クリア難易度を表示する'
     
     class data_import:
         """データ登録タブ"""

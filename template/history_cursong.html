@@ -708,6 +708,8 @@
         var dp_ereter_exh = data.dp_ereter_exh || '';
         var katate_band = data.katate_band || '';
         var enable_katate = Boolean(data.enable_katate_difficulty_display);
+        var sp_level_clear = data.sp_level_clear || '';
+        var enable_sp_level = Boolean(data.enable_sp_level_difficulty_display);
         var battle = data.battle || 0;
         var best_score_opt = data.best_score_opt || "";
 
@@ -724,6 +726,9 @@
         }
         document.querySelector('.title-name').innerHTML = music;
         var level_str = formatLevelWithKatate(lv, katate_band, enable_katate)
+        if (enable_sp_level && sp_level_clear) {
+            level_str += '-<span class="sp12-clear">' + sp_level_clear + '</span>';
+        }
         if (dp_unofficial_lv != ""){
             level_str += ' <span class="dp-unofficial">(' + dp_unofficial_lv + ')</span>'
         }

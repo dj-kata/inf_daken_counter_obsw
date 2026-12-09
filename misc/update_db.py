@@ -4,28 +4,25 @@ import pickle
 import os
 import shutil
 from pathlib import Path
-from PIL import Image
-import numpy as np
-import imagehash
-import glob
 import gzip
 import urllib.request, json, requests
 from bs4 import BeautifulSoup
 try:
     from . import update_katate_difficulty
+    from . import update_sp_level_difficulty
 except ImportError:
     import update_katate_difficulty
+    import update_sp_level_difficulty
 
-from src.screen_reader import ScreenReader
 from src.logger import get_logger
-from src.result_database import ResultDatabase
 from src.classes import * 
-from src.config import Config
 from src.songinfo import *
 logger = get_logger('convert_db')
 
 OUT_DIR = Path('out')
 DEFAULT_KATATE_CSV = Path('misc/katate_difficulty.csv')
+DEFAULT_SP_LEVEL_9_CSV = Path('misc/sp_level_difficulty_9.csv')
+DEFAULT_SP_LEVEL_10_CSV = Path('misc/sp_level_difficulty_10.csv')
 DEFAULT_DP_UNOFFICIAL_MAX_VERSION = 34
 
 
@@ -94,6 +91,28 @@ def parse_args():
         '--download-katate',
         action='store_true',
         help='download katate difficulty CSV during update_db',
+    )
+    parser.add_argument(
+        '--skip-sp-level-difficulty',
+        action='store_true',
+        help='skip updating SP level 9/10 clear difficulty after songinfo generation',
+    )
+    parser.add_argument(
+        '--sp-level-9-csv',
+        type=Path,
+        default=DEFAULT_SP_LEVEL_9_CSV,
+        help='use a manually downloaded SP level 9 clear difficulty CSV',
+    )
+    parser.add_argument(
+        '--sp-level-10-csv',
+        type=Path,
+        default=DEFAULT_SP_LEVEL_10_CSV,
+        help='use a manually downloaded SP level 10 clear difficulty CSV',
+    )
+    parser.add_argument(
+        '--download-sp-level-difficulty',
+        action='store_true',
+        help='download SP level 9/10 clear difficulty CSVs during update_db',
     )
     parser.add_argument(
         '--dp-unofficial-max-version',
@@ -406,6 +425,8 @@ def preserve_songinfo(existing:OneSongInfo, new:OneSongInfo):
         'cpi_fc',
         'katate_12',
         'katate_11',
+        'sp10_clear',
+        'sp9_clear',
         'bpim2_title',
         'dp_unofficial',
         'dp_ereter_easy',
@@ -672,4 +693,26 @@ else:
             "skipping katate difficulty update: "
             f"{katate_csv} not found. "
             "Download the Google Sheets CSV there or pass --download-katate."
+        )
+
+if getattr(args, 'skip_sp_level_difficulty', False):
+    print("skipping SP level 9/10 clear difficulty update")
+else:
+    sp9_csv = getattr(args, 'sp_level_9_csv', DEFAULT_SP_LEVEL_9_CSV)
+    sp10_csv = getattr(args, 'sp_level_10_csv', DEFAULT_SP_LEVEL_10_CSV)
+    if sp9_csv.exists() and sp10_csv.exists():
+        print("updating SP level 9/10 clear difficulty from CSVs")
+        update_sp_level_difficulty.main([
+            '--level9-csv', str(sp9_csv),
+            '--level10-csv', str(sp10_csv),
+        ])
+    elif getattr(args, 'download_sp_level_difficulty', False):
+        print("updating SP level 9/10 clear difficulty from download...")
+        update_sp_level_difficulty.main([])
+    else:
+        print(
+            "skipping SP level 9/10 clear difficulty update: "
+            f"{sp9_csv} and/or {sp10_csv} not found. "
+            "Download both Google Sheets CSVs there or pass "
+            "--download-sp-level-difficulty."
         )

@@ -36,6 +36,7 @@ class GameOverlayTests(unittest.TestCase):
         config = Config(self.config.config_file)
         self.assertFalse(config.enable_game_overlay)
         self.assertFalse(config.overlay_show_lane_numbers)
+        self.assertFalse(config.enable_sp_level_difficulty_display)
         for key in ('random_lane', 'song_history', 'today_results', 'missing_chart',
                     'chart_difficulty', 'daily_stats'):
             self.assertTrue(getattr(config, 'overlay_' + key))
@@ -43,6 +44,7 @@ class GameOverlayTests(unittest.TestCase):
         config.overlay_song_history = False
         config.overlay_show_lane_numbers = True
         config.overlay_daily_stats_period = 'non_play'
+        config.enable_sp_level_difficulty_display = True
         config.save_config()
         saved = Config(config.config_file)
         self.assertTrue(saved.enable_game_overlay)
@@ -57,6 +59,7 @@ class GameOverlayTests(unittest.TestCase):
         self.assertEqual(saved.overlay_song_history_size, 'small')
         self.assertEqual(saved.overlay_today_results_size, 'small')
         self.assertTrue(saved.overlay_show_lane_numbers)
+        self.assertTrue(saved.enable_sp_level_difficulty_display)
         Path(self.config.config_file).write_text(
             '{"overlay_log_size": "medium", "overlay_daily_stats_period": "invalid"}',
             encoding='utf-8'
@@ -249,6 +252,10 @@ class GameOverlayTests(unittest.TestCase):
         self.assertIn(('11.8', '#96ff6e'), ereter_row)
         self.assertIn(('12.1', '#ff5069'), ereter_row)
         self.assertIn(('12.6', '#ffeb46'), ereter_row)
+        self.assertEqual(select_difficulty_lines({
+            'style': 'sp', 'difficulty': 'ANOTHER', 'level': 10,
+            'sp_level_enabled': True, 'sp_level_clear': 'A+',
+        }), ['☆10 SPA  ノマゲ以下難易度  A+'])
 
     def test_log_size_changes_inner_scale_without_changing_viewport(self):
         self.assertEqual(log_display_options('song_history', 'small'), (1.0, None))

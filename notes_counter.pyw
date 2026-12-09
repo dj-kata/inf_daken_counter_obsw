@@ -1348,6 +1348,8 @@ class MainWindow(MainWindowUI):
                 'dp_ereter_exh': getattr(song, 'dp_ereter_exh', None),
                 'katate_band': katate_band,
                 'katate_enabled': self.config.enable_katate_difficulty_display,
+                'sp_level_clear': getattr(song, f'sp{level}_clear', None) if level in (9, 10) else None,
+                'sp_level_enabled': self.config.enable_sp_level_difficulty_display,
             }
         result.timestamp = 0 # 更新日は不明という扱いにする
         # xml更新

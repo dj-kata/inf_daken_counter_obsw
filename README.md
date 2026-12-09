@@ -172,6 +172,15 @@ python misc/update_katate_difficulty.py --input-csv misc/katate_difficulty.csv
 ```
 
 従来通り片手難易度表をオンライン取得したい場合は `python misc/update_db.py --download-katate` を使います。
+[SP☆9・☆10ノマゲ以下クリア難易度表](https://docs.google.com/spreadsheets/d/11ugU51yM8iu-8-62JO0exOwozz4HKIf8g4BIAuHEq0g/edit)も同様に、`misc/sp_level_difficulty_9.csv` と `misc/sp_level_difficulty_10.csv` がそろっていればDB更新時に取り込みます。オンライン取得する場合は次を使います。
+
+```bash
+python misc/update_db.py --download-sp-level-difficulty
+python misc/update_sp_level_difficulty.py
+```
+
+SP☆9・☆10の情報だけを更新する場合は、他のDB生成依存を読み込まない `python -m misc.update_sp_level_difficulty` を推奨します。
+
 DP非公式難易度表は `--download` 指定時にバージョン1から34までを取得します。上限は `--dp-unofficial-max-version` で変更できます。
 
 # ライセンス

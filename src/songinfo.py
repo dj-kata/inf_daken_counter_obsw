@@ -43,6 +43,8 @@ class OneSongInfo:
                     cpi_fc:float=None,
                     katate_12:int=None,
                     katate_11:int=None,
+                    sp10_clear:str=None,
+                    sp9_clear:str=None,
                     bpi_ave:int=None,
                     bpi_top:int=None,
                     bpi_coef:float=None,
@@ -90,6 +92,8 @@ class OneSongInfo:
         self.cpi_fc         = cpi_fc
         self.katate_12      = katate_12
         self.katate_11      = katate_11
+        self.sp10_clear     = sp10_clear
+        self.sp9_clear      = sp9_clear
         self.bpi_ave        = bpi_ave
         """BPI計算用 皆伝平均"""
         self.bpi_top        = bpi_top

@@ -68,6 +68,16 @@ def _get_katate_band(songinfo):
     return None
 
 
+def _get_sp_level_clear(songinfo):
+    """譜面レベルに対応するSP☆9/☆10ノマゲ以下難易度を返す。"""
+    if not songinfo or getattr(songinfo, "play_style", None) != play_style.sp:
+        return None
+    level = _to_int_or_none(getattr(songinfo, "level", None))
+    if level in (9, 10):
+        return getattr(songinfo, f"sp{level}_clear", None)
+    return None
+
+
 def _mobile_chart_id(title, style, diff, battle: bool = False):
     chart_id = calc_chart_id(title, style, diff, battle=battle)
     if chart_id and battle:
@@ -123,6 +133,8 @@ def _extract_songinfo_fields(songinfo) -> dict:
         fields[key] = str(val) if val else ""
     katate_band = _get_katate_band(songinfo)
     fields["katate_band"] = str(katate_band) if katate_band else ""
+    sp_level_clear = _get_sp_level_clear(songinfo)
+    fields["sp_level_clear"] = str(sp_level_clear) if sp_level_clear else ""
     return fields
 
 
@@ -1247,6 +1259,9 @@ class ResultDatabase:
                 "enable_katate_difficulty_display": bool(
                     self.config and getattr(self.config, "enable_katate_difficulty_display", False)
                 ),
+                "enable_sp_level_difficulty_display": bool(
+                    self.config and getattr(self.config, "enable_sp_level_difficulty_display", False)
+                ),
                 "title": r.title,
                 "difficulty": get_chart_name(r.play_style, r.difficulty),
                 "notes": r.notes,
@@ -1294,6 +1309,9 @@ class ResultDatabase:
             "start_time": start_time,
             "enable_katate_difficulty_display": bool(
                 self.config and getattr(self.config, "enable_katate_difficulty_display", False)
+            ),
+            "enable_sp_level_difficulty_display": bool(
+                self.config and getattr(self.config, "enable_sp_level_difficulty_display", False)
             ),
             "items": items,
         }
@@ -1561,6 +1579,10 @@ class ResultDatabase:
                     self.config
                     and getattr(self.config, "enable_katate_difficulty_display", False)
                 ),
+                "enable_sp_level_difficulty_display": bool(
+                    self.config
+                    and getattr(self.config, "enable_sp_level_difficulty_display", False)
+                ),
                 "music": title,
                 "difficulty": get_chart_name(style, difficulty, battle=battle),
                 "playspeed": playspeed if playspeed else 1.0,
@@ -1609,6 +1631,9 @@ class ResultDatabase:
             "lv": level,
             "enable_katate_difficulty_display": bool(
                 self.config and getattr(self.config, "enable_katate_difficulty_display", False)
+            ),
+            "enable_sp_level_difficulty_display": bool(
+                self.config and getattr(self.config, "enable_sp_level_difficulty_display", False)
             ),
             "music": title,
             "difficulty": get_chart_name(style, difficulty, battle=battle),
@@ -1917,6 +1942,9 @@ class ResultDatabase:
             "last_played": best.last_play_date,
             "opt": best.best_score_option,
             "enable_katate_difficulty_display": self._mobile_katate_enabled(),
+            "enable_sp_level_difficulty_display": bool(
+                self.config and getattr(self.config, "enable_sp_level_difficulty_display", False)
+            ),
             "battle": bool(best.is_battle),
         }
         data.update(_extract_songinfo_fields(best.songinfo))
@@ -1981,6 +2009,9 @@ class ResultDatabase:
             "opt": str(result.option) if result.option else "",
             "dead": bool(result.dead),
             "enable_katate_difficulty_display": self._mobile_katate_enabled(),
+            "enable_sp_level_difficulty_display": bool(
+                self.config and getattr(self.config, "enable_sp_level_difficulty_display", False)
+            ),
         }
         image_url = self._mobile_result_image_url(result)
         if image_url:

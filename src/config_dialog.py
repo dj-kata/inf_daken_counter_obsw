@@ -576,6 +576,15 @@ class ConfigDialog(QDialog):
         katate_layout.addWidget(self.enable_katate_tweet_grouping_check)
 
         layout.addWidget(katate_group)
+
+        sp_level_group = QGroupBox(self.ui.difficulty_table.sp_level_group)
+        sp_level_layout = QVBoxLayout()
+        sp_level_group.setLayout(sp_level_layout)
+        self.enable_sp_level_difficulty_display_check = QCheckBox(
+            self.ui.difficulty_table.enable_sp_level_difficulty_display
+        )
+        sp_level_layout.addWidget(self.enable_sp_level_difficulty_display_check)
+        layout.addWidget(sp_level_group)
         layout.addStretch()
         return widget
 
@@ -1101,6 +1110,10 @@ class ConfigDialog(QDialog):
             self.enable_katate_tweet_grouping_check.setChecked(
                 self.config.enable_katate_tweet_grouping
             )
+        if hasattr(self.config, 'enable_sp_level_difficulty_display'):
+            self.enable_sp_level_difficulty_display_check.setChecked(
+                self.config.enable_sp_level_difficulty_display
+            )
 
         # ライバル設定
         if hasattr(self, 'rival_list_table'):
@@ -1230,6 +1243,7 @@ class ConfigDialog(QDialog):
         self.config.include_legacy_v2_logs = self.include_legacy_v2_logs_check.isChecked()
         self.config.enable_katate_difficulty_display = self.enable_katate_difficulty_display_check.isChecked()
         self.config.enable_katate_tweet_grouping = self.enable_katate_tweet_grouping_check.isChecked()
+        self.config.enable_sp_level_difficulty_display = self.enable_sp_level_difficulty_display_check.isChecked()
         
         # ライバル設定
         if hasattr(self, 'rival_list_table'):

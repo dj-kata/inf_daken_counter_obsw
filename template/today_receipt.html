@@ -418,6 +418,9 @@
             if (item.enable_katate_difficulty_display && item.katate_band) {
                 html += '-' + getKatateBandHtml(item.katate_band);
             }
+            if (item.enable_sp_level_difficulty_display && item.sp_level_clear) {
+                html += '-<span class="sp12-clear">' + escapeHtml(item.sp_level_clear) + '</span>';
+            }
             return html;
         }
 

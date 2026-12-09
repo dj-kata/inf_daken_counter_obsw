@@ -257,6 +257,10 @@ class EditDialog(QDialog):
         form.addRow('SP12 Title:', self.le_sp12_title)
         form.addRow('SP11 Hard:',  self.cb_sp11_hard)
         form.addRow('SP11 Clear:', self.cb_sp11_clear)
+        self.le_sp10_clear = QLineEdit()
+        self.le_sp9_clear = QLineEdit()
+        form.addRow('SP10 Clear rank:', self.le_sp10_clear)
+        form.addRow('SP9 Clear rank:', self.le_sp9_clear)
 
         # == CPI ==
         self._section(form, 'CPI')
@@ -409,6 +413,8 @@ class EditDialog(QDialog):
         for cb in (self.cb_sp12_hard, self.cb_sp12_clear, self.cb_sp11_hard, self.cb_sp11_clear):
             cb.setCurrentIndex(0)
         self.le_sp12_title.clear()
+        self.le_sp10_clear.clear()
+        self.le_sp9_clear.clear()
         for dsb in (
             self.dsb_cpi_easy, self.dsb_cpi_clear, self.dsb_cpi_hard,
             self.dsb_cpi_exh, self.dsb_cpi_fc,
@@ -472,6 +478,8 @@ class EditDialog(QDialog):
         set_unoff(self.cb_sp11_hard,  c.sp11_hard)
         set_unoff(self.cb_sp11_clear, c.sp11_clear)
         self.le_sp12_title.setText(c.sp12_title or '')
+        self.le_sp10_clear.setText(getattr(c, 'sp10_clear', None) or '')
+        self.le_sp9_clear.setText(getattr(c, 'sp9_clear', None) or '')
 
         # CPI
         self.dsb_cpi_easy.setValue(fv(c.cpi_easy))
@@ -573,6 +581,8 @@ class EditDialog(QDialog):
         chart.sp11_hard  = get_unoff(self.cb_sp11_hard)
         chart.sp11_clear = get_unoff(self.cb_sp11_clear)
         chart.sp12_title = self.le_sp12_title.text() or None
+        chart.sp10_clear = self.le_sp10_clear.text() or None
+        chart.sp9_clear = self.le_sp9_clear.text() or None
 
         # CPI
         chart.cpi_easy  = gf(self.dsb_cpi_easy)
