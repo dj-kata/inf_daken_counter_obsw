@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import time
 
-from PySide6.QtCore import QLibraryInfo, QRectF, Qt, QtMsgType, QUrl, QUrlQuery, qInstallMessageHandler
+from PySide6.QtCore import QLibraryInfo, QRectF, QTime, Qt, QtMsgType, QUrl, QUrlQuery, qInstallMessageHandler
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 
@@ -49,6 +49,8 @@ MISSING_CHART_RECT = (925, 407, 305, 80)
 # Between the clear-rate bar and rival-score panel on the selection screen.
 SELECT_DIFFICULTY_RECT = (628, 667, 620, 80)
 DAILY_STATS_SIZE = (390, 58)
+CLOCK_SIZE = (118, 58)
+CLOCK_RECT = ((1920 - CLOCK_SIZE[0]) // 2, 18, *CLOCK_SIZE)
 LOG_TEXT_SCALES = {'small': 1.0, 'medium': 1.25, 'large': 1.5}
 LOG_MAX_ROWS = {
     'song_history': {'medium': 16, 'large': 13},
@@ -405,6 +407,33 @@ class DailyStatsOverlay(OverlayWindow):
             x += width
 
 
+class ClockOverlay(OverlayWindow):
+    """The local clock shares the daily stats overlay's visibility."""
+
+    def __init__(self):
+        super().__init__()
+        self.clock_text = ''
+
+    def refresh_time(self):
+        text = QTime.currentTime().toString('HH:mm')
+        if text != self.clock_text:
+            self.clock_text = text
+            self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        width, height = CLOCK_SIZE
+        painter.scale(self.width() / width, self.height() / height)
+        rect = QRectF(1, 1, width - 2, height - 2)
+        painter.setBrush(QColor(5, 12, 22, 210))
+        painter.setPen(QPen(QColor('#28cfff'), 2))
+        painter.drawRoundedRect(rect, 7, 7)
+        painter.setPen(QColor('#ffffff'))
+        painter.setFont(QFont('Consolas', 20, QFont.Bold))
+        painter.drawText(rect, Qt.AlignCenter, self.clock_text)
+
+
 class HtmlLogOverlay(OverlayWindow):
     def __init__(self, template_dir):
         install_qt_diagnostics()
@@ -488,6 +517,7 @@ class GameOverlay:
         self.missing_chart_window = None
         self.difficulty_window = None
         self.daily_stats_window = None
+        self.clock_window = None
         self._log_failed = False
         self._target = None
         self._game_bbox = None
@@ -536,6 +566,7 @@ class GameOverlay:
         if not valid_bbox:
             item = None
             show_missing = show_difficulty = show_daily = False
+        show_clock = show_daily and getattr(self.config, 'overlay_daily_stats_clock', False)
         daily_visibility_state = (
             show_daily, daily_enabled, daily_period, mode, period_matches,
             valid_bbox if target_checked else None,
@@ -555,6 +586,7 @@ class GameOverlay:
             (self.missing_chart_window, show_missing),
             (self.difficulty_window, show_difficulty),
             (self.daily_stats_window, show_daily),
+            (self.clock_window, show_clock),
         ):
             if window is not None and not visible:
                 window.hide()
@@ -596,16 +628,22 @@ class GameOverlay:
             self.daily_stats_window.present(scaled_rect(
                 daily_stats_rect(self.config.overlay_daily_stats_position), bbox
             ))
+        if show_clock:
+            if self.clock_window is None:
+                self.clock_window = ClockOverlay()
+            self.clock_window.refresh_time()
+            self.clock_window.present(scaled_rect(CLOCK_RECT, bbox))
 
     def close(self):
         self._closed = True
         for window in (self.random_window, self.log_window, self.missing_chart_window,
-                       self.difficulty_window, self.daily_stats_window):
+                       self.difficulty_window, self.daily_stats_window, self.clock_window):
             if window is not None:
                 window.close()
                 window.deleteLater()
         self.random_window = self.log_window = self.missing_chart_window = None
-        self.difficulty_window = self.daily_stats_window = self._target = None
+        self.difficulty_window = self.daily_stats_window = self.clock_window = None
+        self._target = None
         self._log_failed = False
         self._game_bbox = None
         self._next_target_check = 0

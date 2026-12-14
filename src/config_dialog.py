@@ -463,6 +463,15 @@ class ConfigDialog(QDialog):
         period_row.addWidget(self.overlay_daily_stats_period_combo)
         period_row.addStretch()
         items_layout.addLayout(period_row)
+        clock_row = QHBoxLayout()
+        clock_row.addSpacing(18)
+        self.overlay_daily_stats_clock_check = QCheckBox(self.ui.overlay.daily_stats_clock)
+        clock_row.addWidget(self.overlay_daily_stats_clock_check)
+        clock_row.addStretch()
+        items_layout.addLayout(clock_row)
+        self.overlay_item_checks['daily_stats'].toggled.connect(
+            self.overlay_daily_stats_clock_check.setEnabled
+        )
         self.overlay_item_checks['daily_stats'].toggled.connect(
             self.overlay_daily_stats_position_combo.setEnabled
         )
@@ -1052,6 +1061,8 @@ class ConfigDialog(QDialog):
         )
         self.overlay_daily_stats_period_combo.setCurrentIndex(max(0, period_index))
         self.overlay_daily_stats_period_combo.setEnabled(self.config.overlay_daily_stats)
+        self.overlay_daily_stats_clock_check.setChecked(self.config.overlay_daily_stats_clock)
+        self.overlay_daily_stats_clock_check.setEnabled(self.config.overlay_daily_stats)
         self.enable_random_lane_analysis_check.setChecked(
             bool(getattr(self.config, 'enable_random_lane_analysis', False))
         )
@@ -1195,6 +1206,7 @@ class ConfigDialog(QDialog):
         self.config.overlay_daily_stats_period = (
             self.overlay_daily_stats_period_combo.currentData() or 'always'
         )
+        self.config.overlay_daily_stats_clock = self.overlay_daily_stats_clock_check.isChecked()
         self.config.enable_random_lane_analysis = self.enable_random_lane_analysis_check.isChecked()
         self.config.random_lane_detection_bands = {
             side: [top.value(), top.value() + height.value()]
