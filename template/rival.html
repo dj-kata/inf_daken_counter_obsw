@@ -114,6 +114,8 @@
             }
             .sp12-clear { color: #9ee7ff; }
             .sp12-hard  { color: #ff86b4; }
+            .sp11-clear { color: #b6ff70; }
+            .sp11-hard  { color: #ffb060; }
             .sp12-slash { color: #888; }
 
             .playspeed-high { color: #ff7; }
@@ -422,9 +424,9 @@
                            + '<span class="sp12-slash">/</span>'
                            + '<span class="sp12-hard">' + (sp_12hard || '?') + '</span>)</span>';
             } else if (enable_sp11 && (sp_11clear || sp_11hard)) {
-                level_str += '<span class="sp12-info">(<span class="sp12-clear">' + (sp_11clear || '?') + '</span>'
+                level_str += '<span class="sp12-info">(<span class="sp11-clear">' + (sp_11clear || '?') + '</span>'
                            + '<span class="sp12-slash">/</span>'
-                           + '<span class="sp12-hard">' + (sp_11hard || '?') + '</span>)</span>';
+                           + '<span class="sp11-hard">' + (sp_11hard || '?') + '</span>)</span>';
             }
             level_str += '<span class="title-difficulty ' + diff_color + '">' + difficulty + '</span>';
             document.querySelector('.title-level-difficulty').innerHTML = level_str;

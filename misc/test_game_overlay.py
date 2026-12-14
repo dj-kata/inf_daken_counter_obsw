@@ -245,8 +245,8 @@ class GameOverlayTests(unittest.TestCase):
         })
         self.assertIn(('☆11', '#ffeb3b'), rows[0])
         self.assertIn((' SPH', '#ffff44'), rows[0])
-        self.assertIn(('地力C', '#9ee7ff'), rows[0])
-        self.assertIn(('地力B', '#ff86b4'), rows[0])
+        self.assertIn(('地力C', '#b6ff70'), rows[0])
+        self.assertIn(('地力B', '#ffb060'), rows[0])
         self.assertEqual(select_difficulty_rows({
             'style': 'sp', 'difficulty': 'HYPER', 'level': 11,
             'sp11_clear': '地力C', 'sp11_hard': '地力B',

@@ -104,6 +104,16 @@ class ResultStatsWriterReleaseGraphTests(unittest.TestCase):
             ),
             "",
         )
+        self.assertEqual(
+            self.writer._format_sp11_extra_parts(
+                play_style.sp, song, None, None, enable_sp11=True
+            ),
+            [
+                ("(地力B", (182, 255, 112)),
+                ("/", (235, 245, 255)),
+                ("個人差A)", (255, 176, 96)),
+            ],
+        )
 
 
 if __name__ == "__main__":

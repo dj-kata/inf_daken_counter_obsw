@@ -160,6 +160,17 @@
                 display: none;
                 font-size: 50px;
             }
+            sp11hard{
+                color:#ffb060;
+                padding: 0px;
+                font-size: 50px;
+            }
+            sp11clear{
+                color:#b6ff70;
+                padding: 0px;
+                display: none;
+                font-size: 50px;
+            }
             score_plus{
                 color: #ffcccc;
             }
@@ -285,6 +296,12 @@
             document.querySelectorAll('sp12clear').forEach(function(el) {
                 el.style.display = isHard == 1 ? 'block' : 'none';
             });
+            document.querySelectorAll('sp11hard').forEach(function(el) {
+                el.style.display = isHard == 1 ? 'none' : 'block';
+            });
+            document.querySelectorAll('sp11clear').forEach(function(el) {
+                el.style.display = isHard == 1 ? 'block' : 'none';
+            });
             isHard = 1 - isHard;
         }
 
@@ -303,6 +320,9 @@
                     if(item.sp_12hard){
                         lv = '<sp12hard>'+item.sp_12hard+'</sp12hard>';
                         lv += '<sp12clear>'+(item.sp_12clear || '')+'</sp12clear>';
+                    } else if(item.enable_sp11_difficulty_display && (item.sp_11hard || item.sp_11clear)){
+                        lv = '<sp11hard>'+(item.sp_11hard || '?')+'</sp11hard>';
+                        lv += '<sp11clear>'+(item.sp_11clear || '?')+'</sp11clear>';
                     }
                     var title = item.title || '';
                     var score_cur = Number(item.score) || 0;
