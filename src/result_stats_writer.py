@@ -84,6 +84,7 @@ class ResultStatsWriter:
         sp12_hard:clear_lamp=None,
         songinfo=None,
         enable_katate_difficulty_display=False,
+        enable_sp11_difficulty_display=False,
         lane_layout=None,
         average_release=None,
         position=(600, 405),  # (x, y) 座標で指定
@@ -165,7 +166,10 @@ class ResultStatsWriter:
         self._draw_text_with_glow(draw, (content_x + 92, y), level_text, self.sub_font,
                                   fill=(120, 245, 255), glow_color=(0, 100, 120))
 
-        extra_level_text = self._format_extra_level_text(play_style, songinfo, sp12_clear, sp12_hard)
+        extra_level_text = self._format_extra_level_text(
+            play_style, songinfo, sp12_clear, sp12_hard,
+            enable_sp11_difficulty_display,
+        )
         if extra_level_text:
             extra = self._truncate_text(draw, extra_level_text, self.small_font, content_w - 215)
             self._draw_text_with_glow(draw, (content_x + 215, y + 4), extra, self.small_font,
@@ -252,14 +256,16 @@ class ResultStatsWriter:
             return ""
         return marks[value] if 1 <= value < len(marks) else ""
 
-    def _format_extra_level_text(self, play_style_value, songinfo, sp12_clear, sp12_hard):
+    def _format_extra_level_text(
+            self, play_style_value, songinfo, sp12_clear, sp12_hard,
+            enable_sp11=False):
         if play_style_value == play_style.dp and songinfo:
             dp_unofficial = getattr(songinfo, "dp_unofficial", None)
             if dp_unofficial:
                 return f"({dp_unofficial})"
         if sp12_clear or sp12_hard:
             return f"({sp12_clear or '?'}/{sp12_hard or '?'})"
-        if songinfo:
+        if enable_sp11 and songinfo:
             sp11_clear = getattr(songinfo, "sp11_clear", None)
             sp11_hard = getattr(songinfo, "sp11_hard", None)
             if sp11_clear or sp11_hard:

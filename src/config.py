@@ -112,6 +112,7 @@ class Config:
         self.v2_config_imported = False
         self.enable_katate_difficulty_display = False  # 片手難易度をレベル表示に含めるか
         self.enable_katate_tweet_grouping = False  # ツイート集計を片手難易度ごとに分けるか
+        self.enable_sp11_difficulty_display = False  # SP☆11ノマゲ/ハード難易度を表示するか
         self.enable_sp_level_difficulty_display = False  # SP☆9/10ノマゲ以下難易度を表示するか
 
         # ライバルスコア設定
@@ -262,6 +263,7 @@ class Config:
                     self.v2_config_imported = config_data.get('v2_config_imported', False)
                     self.enable_katate_difficulty_display = config_data.get('enable_katate_difficulty_display', False)
                     self.enable_katate_tweet_grouping = config_data.get('enable_katate_tweet_grouping', False)
+                    self.enable_sp11_difficulty_display = config_data.get('enable_sp11_difficulty_display', False)
                     self.enable_sp_level_difficulty_display = config_data.get('enable_sp_level_difficulty_display', False)
 
                     # アカウント設定。旧設定のライバルはデフォルトアカウントへ移行する。
@@ -342,6 +344,7 @@ class Config:
             "v2_config_imported": self.v2_config_imported,
             "enable_katate_difficulty_display": self.enable_katate_difficulty_display,
             "enable_katate_tweet_grouping": self.enable_katate_tweet_grouping,
+            "enable_sp11_difficulty_display": self.enable_sp11_difficulty_display,
             "enable_sp_level_difficulty_display": self.enable_sp_level_difficulty_display,
             "language": self.language,
             "theme": self.theme,

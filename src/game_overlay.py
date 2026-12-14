@@ -193,7 +193,8 @@ def select_difficulty_rows(data):
         ('  ', '#ffffff'),
     ]
     rows = []
-    if style == 'sp' and level in (11, 12):
+    if (style == 'sp' and level in (11, 12)
+            and (level == 12 or data.get('sp11_enabled'))):
         clear = _display_value(data.get(f'sp{level}_clear'))
         hard = _display_value(data.get(f'sp{level}_hard'))
         if clear or hard:

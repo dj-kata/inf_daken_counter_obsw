@@ -734,11 +734,27 @@ class ScoreViewer(QMainWindow):
             
             self.table.setRowCount(0)
             self.table.setRowCount(len(filtered_scores))
+            failed_rows = []
             for row, score in enumerate(filtered_scores):
-                self._fill_table_row(row, score, show_bpi)
+                try:
+                    self._fill_table_row(row, score, show_bpi)
+                except Exception as e:
+                    failed_rows.append(row)
+                    logger.error(
+                        f"譜面行の表示エラー ({getattr(score, 'title', '')}): {e}"
+                    )
+                    logger.debug(traceback.format_exc())
+
+            # 不正な1件が後続の全行を空欄にしないよう、その行だけ除外する。
+            for row in reversed(failed_rows):
+                self.table.removeRow(row)
 
             # ステータス更新
-            self.statusBar().showMessage(f"{len(filtered_scores)}件の譜面を表示中")
+            displayed_count = len(filtered_scores) - len(failed_rows)
+            status = f"{displayed_count}件の譜面を表示中"
+            if failed_rows:
+                status += f"（表示できないデータ: {len(failed_rows)}件）"
+            self.statusBar().showMessage(status)
         
         except Exception as e:
             logger.error(f"テーブル更新エラー: {e}")
@@ -872,9 +888,10 @@ class ScoreViewer(QMainWindow):
         self.table.setItem(row, 3, item)
 
         # 譜面 (column 4)
-        chart_name, chart_color = self.get_chart_info(score.chart)
-        item = SortableItem(score.chart)
-        item.setData(Qt.UserRole, score.difficulty.value)
+        chart = score.chart or "?"
+        _, chart_color = self.get_chart_info(chart)
+        item = SortableItem(chart)
+        item.setData(Qt.UserRole, getattr(score.difficulty, 'value', -1))
         item.setTextAlignment(Qt.AlignCenter)
         if chart_color:
             set_item_background(item, chart_color)
@@ -886,7 +903,7 @@ class ScoreViewer(QMainWindow):
         item.setTextAlignment(Qt.AlignCenter)
         if lamp_color:
             set_item_background(item, lamp_color)
-        item.setData(Qt.UserRole, score.lamp.value)
+        item.setData(Qt.UserRole, getattr(score.lamp, 'value', -1))
         self.table.setItem(row, 5, item)
 
         # BPI (column 6)

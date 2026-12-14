@@ -91,6 +91,34 @@ class ScoreViewerFilterTests(unittest.TestCase):
         self.assertEqual(viewer.table.rowCount(), 1)
         self.assertEqual(viewer.table.item(0, 3).text(), "Beta")
 
+    def test_unknown_difficulty_does_not_leave_following_rows_blank(self):
+        unknown = make_score("Alpha", level=12)
+        unknown.difficulty = None
+        self.load(unknown, make_score("Beta", level=12))
+
+        self.assertEqual(self.viewer.table.rowCount(), 2)
+        rows = {
+            self.viewer.table.item(row, 3).text(): self.viewer.table.item(row, 4).text()
+            for row in range(self.viewer.table.rowCount())
+        }
+        self.assertEqual(rows, {"Alpha": "?", "Beta": "SPH"})
+
+    def test_bad_row_does_not_prevent_other_rows_from_displaying(self):
+        self.load(make_score("Alpha"), make_score("Beta"))
+        fill_row = self.viewer._fill_table_row
+
+        def fail_alpha(row, score, show_bpi):
+            if score.title == "Alpha":
+                raise ValueError("broken row")
+            fill_row(row, score, show_bpi)
+
+        with patch.object(self.viewer, "_fill_table_row", side_effect=fail_alpha):
+            self.viewer.update_table()
+
+        self.assertEqual(self.viewer.table.rowCount(), 1)
+        self.assertEqual(self.viewer.table.item(0, 3).text(), "Beta")
+        self.assertIn("表示できないデータ: 1件", self.viewer.statusBar().currentMessage())
+
     def test_refresh_keeps_battle_separate_and_clears_deleted_details(self):
         viewer = self.viewer
         normal = make_score("Alpha", play_style.dp)
