@@ -6,6 +6,7 @@ from PIL import Image, ImageDraw
 
 from src.classes import average_release, clear_lamp, difficulty, play_style
 from src.result_stats_writer import ResultStatsWriter
+from src.songinfo import OneSongInfo
 
 
 class ResultStatsWriterReleaseGraphTests(unittest.TestCase):
@@ -85,6 +86,34 @@ class ResultStatsWriterReleaseGraphTests(unittest.TestCase):
         )
 
         self.assertNotIn((65, 225, 255), set(image.get_flattened_data()))
+
+    def test_sp11_difficulty_respects_display_setting(self):
+        song = OneSongInfo(
+            "Alpha", play_style.sp, difficulty.another, 11,
+            sp11_clear="地力B", sp11_hard="個人差A",
+        )
+        self.assertEqual(
+            self.writer._format_extra_level_text(
+                play_style.sp, song, None, None, enable_sp11=True
+            ),
+            "(地力B/個人差A)",
+        )
+        self.assertEqual(
+            self.writer._format_extra_level_text(
+                play_style.sp, song, None, None, enable_sp11=False
+            ),
+            "",
+        )
+        self.assertEqual(
+            self.writer._format_sp11_extra_parts(
+                play_style.sp, song, None, None, enable_sp11=True
+            ),
+            [
+                ("(地力B", (182, 255, 112)),
+                ("/", (235, 245, 255)),
+                ("個人差A)", (255, 176, 96)),
+            ],
+        )
 
 
 if __name__ == "__main__":

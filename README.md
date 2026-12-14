@@ -181,6 +181,15 @@ python misc/update_sp_level_difficulty.py
 
 SP☆9・☆10の情報だけを更新する場合は、他のDB生成依存を読み込まない `python -m misc.update_sp_level_difficulty` を推奨します。
 
+[SP☆11 難易度表保管所(仮)](https://w.atwiki.jp/bemani2sp11/)のノマゲ・ハード難易度も、`misc/sp11_difficulty_clear.html`と`misc/sp11_difficulty_hard.html`がそろっていればDB更新時に取り込みます。オンライン取得する場合、または☆11だけを更新する場合は次を使います。
+
+```bash
+python misc/update_db.py --download-sp11-difficulty
+python -m misc.update_sp11_difficulty
+```
+
+保存済みHTMLの場所を変える場合、`update_db.py`では`--sp11-clear-html`と`--sp11-hard-html`、専用コマンドでは`--clear-html`と`--hard-html`でそれぞれ指定できます。Wiki側のブラウザ確認でオンライン取得できない場合は、ブラウザでノマゲ表・ハード表を保存して使用してください。
+
 DP非公式難易度表は `--download` 指定時にバージョン1から34までを取得します。上限は `--dp-unofficial-max-version` で変更できます。
 
 # ライセンス

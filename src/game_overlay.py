@@ -193,14 +193,17 @@ def select_difficulty_rows(data):
         ('  ', '#ffffff'),
     ]
     rows = []
-    if style == 'sp' and level in (11, 12):
+    if (style == 'sp' and level in (11, 12)
+            and (level == 12 or data.get('sp11_enabled'))):
         clear = _display_value(data.get(f'sp{level}_clear'))
         hard = _display_value(data.get(f'sp{level}_hard'))
         if clear or hard:
+            clear_color = '#b6ff70' if level == 11 else '#9ee7ff'
+            hard_color = '#ffb060' if level == 11 else '#ff86b4'
             rows.append(heading + [
-                ('ノマゲ ', '#ffffff'), (clear or '?', '#9ee7ff'),
+                ('ノマゲ ', '#ffffff'), (clear or '?', clear_color),
                 ('  /  ', '#888888'), ('ハード ', '#ffffff'),
-                (hard or '?', '#ff86b4'),
+                (hard or '?', hard_color),
             ])
     elif style == 'dp':
         unofficial = _display_value(data.get('dp_unofficial'))

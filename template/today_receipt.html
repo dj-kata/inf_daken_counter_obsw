@@ -154,6 +154,16 @@
                 font-size: 19px;
             }
 
+            .sp11-clear {
+                color: #b6ff70;
+                font-size: 19px;
+            }
+
+            .sp11-hard {
+                color: #ffb060;
+                font-size: 19px;
+            }
+
             .col-score,
             .col-rate,
             .col-rank,
@@ -431,6 +441,14 @@
                 return '<span class="sp12-clear">' + escapeHtml(sp12Clear || '?') + '</span>' +
                     '<span class="sp12-slash">/</span>' +
                     '<span class="sp12-hard">' + escapeHtml(sp12Hard || '?') + '</span>';
+            }
+            var sp11Clear = item.sp_11clear || '';
+            var sp11Hard = item.sp_11hard || '';
+            if (!(item.enable_katate_difficulty_display && item.katate_band) &&
+                    item.enable_sp11_difficulty_display && (sp11Clear || sp11Hard)) {
+                return '<span class="sp11-clear">' + escapeHtml(sp11Clear || '?') + '</span>' +
+                    '<span class="sp12-slash">/</span>' +
+                    '<span class="sp11-hard">' + escapeHtml(sp11Hard || '?') + '</span>';
             }
             return formatLevel(item);
         }

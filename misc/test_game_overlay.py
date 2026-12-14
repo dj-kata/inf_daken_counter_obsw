@@ -36,6 +36,7 @@ class GameOverlayTests(unittest.TestCase):
         config = Config(self.config.config_file)
         self.assertFalse(config.enable_game_overlay)
         self.assertFalse(config.overlay_show_lane_numbers)
+        self.assertFalse(config.enable_sp11_difficulty_display)
         self.assertFalse(config.enable_sp_level_difficulty_display)
         for key in ('random_lane', 'song_history', 'today_results', 'missing_chart',
                     'chart_difficulty', 'daily_stats'):
@@ -44,6 +45,7 @@ class GameOverlayTests(unittest.TestCase):
         config.overlay_song_history = False
         config.overlay_show_lane_numbers = True
         config.overlay_daily_stats_period = 'non_play'
+        config.enable_sp11_difficulty_display = True
         config.enable_sp_level_difficulty_display = True
         config.save_config()
         saved = Config(config.config_file)
@@ -59,6 +61,7 @@ class GameOverlayTests(unittest.TestCase):
         self.assertEqual(saved.overlay_song_history_size, 'small')
         self.assertEqual(saved.overlay_today_results_size, 'small')
         self.assertTrue(saved.overlay_show_lane_numbers)
+        self.assertTrue(saved.enable_sp11_difficulty_display)
         self.assertTrue(saved.enable_sp_level_difficulty_display)
         Path(self.config.config_file).write_text(
             '{"overlay_log_size": "medium", "overlay_daily_stats_period": "invalid"}',
@@ -238,11 +241,17 @@ class GameOverlayTests(unittest.TestCase):
         rows = select_difficulty_rows({
             'style': 'sp', 'difficulty': 'HYPER', 'level': 11,
             'sp11_clear': '地力C', 'sp11_hard': '地力B',
+            'sp11_enabled': True,
         })
         self.assertIn(('☆11', '#ffeb3b'), rows[0])
         self.assertIn((' SPH', '#ffff44'), rows[0])
-        self.assertIn(('地力C', '#9ee7ff'), rows[0])
-        self.assertIn(('地力B', '#ff86b4'), rows[0])
+        self.assertIn(('地力C', '#b6ff70'), rows[0])
+        self.assertIn(('地力B', '#ffb060'), rows[0])
+        self.assertEqual(select_difficulty_rows({
+            'style': 'sp', 'difficulty': 'HYPER', 'level': 11,
+            'sp11_clear': '地力C', 'sp11_hard': '地力B',
+            'sp11_enabled': False,
+        }), [])
         ereter_row = select_difficulty_rows({
             'style': 'dp', 'difficulty': 'ANOTHER', 'level': 12,
             'dp_ereter_easy': 11.8, 'dp_ereter_hard': 12.1, 'dp_ereter_exh': 12.6,

@@ -975,6 +975,7 @@ class MainWindow(MainWindowUI):
                             sp12_hard=sp12_hard,
                             songinfo=detailed_result.songinfo,
                             enable_katate_difficulty_display=self.config.enable_katate_difficulty_display,
+                            enable_sp11_difficulty_display=self.config.enable_sp11_difficulty_display,
                             lane_layout=getattr(result, "lane_layout", None),
                             average_release=(
                                 getattr(result, "average_release", None)
@@ -1342,6 +1343,7 @@ class MainWindow(MainWindowUI):
                 'sp12_hard': getattr(song, 'sp12_hard', None),
                 'sp11_clear': getattr(song, 'sp11_clear', None),
                 'sp11_hard': getattr(song, 'sp11_hard', None),
+                'sp11_enabled': self.config.enable_sp11_difficulty_display,
                 'dp_unofficial': getattr(song, 'dp_unofficial', None),
                 'dp_ereter_easy': getattr(song, 'dp_ereter_easy', None),
                 'dp_ereter_hard': getattr(song, 'dp_ereter_hard', None),

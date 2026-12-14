@@ -234,6 +234,8 @@ class UIText:
         katate_group = 'One-handed Difficulty Table'
         enable_katate_difficulty_display = 'Show one-handed difficulty'
         enable_katate_tweet_grouping = 'Group tweet level summary by one-handed difficulty'
+        sp11_group = 'SP Level 11 Normal/Hard Difficulty Table'
+        enable_sp11_difficulty_display = 'Show SP level 11 normal/hard difficulty'
         sp_level_group = 'SP Level 9/10 Clear Difficulty Table'
         enable_sp_level_difficulty_display = 'Show SP level 9/10 clear difficulty'
     

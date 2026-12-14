@@ -1259,6 +1259,9 @@ class ResultDatabase:
                 "enable_katate_difficulty_display": bool(
                     self.config and getattr(self.config, "enable_katate_difficulty_display", False)
                 ),
+                "enable_sp11_difficulty_display": bool(
+                    self.config and getattr(self.config, "enable_sp11_difficulty_display", False)
+                ),
                 "enable_sp_level_difficulty_display": bool(
                     self.config and getattr(self.config, "enable_sp_level_difficulty_display", False)
                 ),
@@ -1309,6 +1312,9 @@ class ResultDatabase:
             "start_time": start_time,
             "enable_katate_difficulty_display": bool(
                 self.config and getattr(self.config, "enable_katate_difficulty_display", False)
+            ),
+            "enable_sp11_difficulty_display": bool(
+                self.config and getattr(self.config, "enable_sp11_difficulty_display", False)
             ),
             "enable_sp_level_difficulty_display": bool(
                 self.config and getattr(self.config, "enable_sp_level_difficulty_display", False)
@@ -1579,6 +1585,10 @@ class ResultDatabase:
                     self.config
                     and getattr(self.config, "enable_katate_difficulty_display", False)
                 ),
+                "enable_sp11_difficulty_display": bool(
+                    self.config
+                    and getattr(self.config, "enable_sp11_difficulty_display", False)
+                ),
                 "enable_sp_level_difficulty_display": bool(
                     self.config
                     and getattr(self.config, "enable_sp_level_difficulty_display", False)
@@ -1631,6 +1641,9 @@ class ResultDatabase:
             "lv": level,
             "enable_katate_difficulty_display": bool(
                 self.config and getattr(self.config, "enable_katate_difficulty_display", False)
+            ),
+            "enable_sp11_difficulty_display": bool(
+                self.config and getattr(self.config, "enable_sp11_difficulty_display", False)
             ),
             "enable_sp_level_difficulty_display": bool(
                 self.config and getattr(self.config, "enable_sp_level_difficulty_display", False)
@@ -1942,6 +1955,9 @@ class ResultDatabase:
             "last_played": best.last_play_date,
             "opt": best.best_score_option,
             "enable_katate_difficulty_display": self._mobile_katate_enabled(),
+            "enable_sp11_difficulty_display": bool(
+                self.config and getattr(self.config, "enable_sp11_difficulty_display", False)
+            ),
             "enable_sp_level_difficulty_display": bool(
                 self.config and getattr(self.config, "enable_sp_level_difficulty_display", False)
             ),
@@ -2009,6 +2025,9 @@ class ResultDatabase:
             "opt": str(result.option) if result.option else "",
             "dead": bool(result.dead),
             "enable_katate_difficulty_display": self._mobile_katate_enabled(),
+            "enable_sp11_difficulty_display": bool(
+                self.config and getattr(self.config, "enable_sp11_difficulty_display", False)
+            ),
             "enable_sp_level_difficulty_display": bool(
                 self.config and getattr(self.config, "enable_sp_level_difficulty_display", False)
             ),

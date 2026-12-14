@@ -507,6 +507,12 @@
             .sp12-hard {
                 color:#ff86b4;
             }
+            .sp11-clear {
+                color:#b6ff70;
+            }
+            .sp11-hard {
+                color:#ffb060;
+            }
             .sp12-slash {
                 color: #888;
             }
@@ -703,6 +709,7 @@
         var sp_12clear = data.sp_12clear || '';
         var sp_11hard = data.sp_11hard || '';
         var sp_11clear = data.sp_11clear || '';
+        var enable_sp11 = Boolean(data.enable_sp11_difficulty_display);
         var dp_ereter_easy = data.dp_ereter_easy || '';
         var dp_ereter_hard = data.dp_ereter_hard || '';
         var dp_ereter_exh = data.dp_ereter_exh || '';
@@ -736,10 +743,10 @@
             level_str += '<span class="sp12-info">(<span class="sp12-clear">' + (sp_12clear || '?') + '</span>'
                        + '<span class="sp12-slash">/</span>'
                        + '<span class="sp12-hard">' + (sp_12hard || '?') + '</span>)</span>';
-        } else if (sp_11clear || sp_11hard) {
-            level_str += '<span class="sp12-info">(<span class="sp12-clear">' + (sp_11clear || '?') + '</span>'
+        } else if (enable_sp11 && (sp_11clear || sp_11hard)) {
+            level_str += '<span class="sp12-info">(<span class="sp11-clear">' + (sp_11clear || '?') + '</span>'
                        + '<span class="sp12-slash">/</span>'
-                       + '<span class="sp12-hard">' + (sp_11hard || '?') + '</span>)</span>';
+                       + '<span class="sp11-hard">' + (sp_11hard || '?') + '</span>)</span>';
         }
         level_str += '<span class="title-difficulty ' + diff_color + '">' + difficulty + '</span>';
         document.querySelector('.title-level-difficulty').innerHTML = level_str;

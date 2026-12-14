@@ -322,6 +322,16 @@
                 font-size: 24px;
             }
 
+            .sp11-clear {
+                color: #b6ff70;
+                font-size: 24px;
+            }
+
+            .sp11-hard {
+                color: #ffb060;
+                font-size: 24px;
+            }
+
             .playspeed-high{
                 color: #ff7;
             }
@@ -661,6 +671,9 @@
                 var battle = Number(item.battle) || 0;
                 var sp_12hard = item.sp_12hard || '';
                 var sp_12clear = item.sp_12clear || '';
+                var sp_11hard = item.sp_11hard || '';
+                var sp_11clear = item.sp_11clear || '';
+                var enable_sp11 = Boolean(item.enable_sp11_difficulty_display || data.enable_sp11_difficulty_display);
                 var playspeed = Number(item.playspeed) || 1.0;
                 var dp_unofficial_lv = item.dp_unofficial_lv || "";
                 var katate_band = item.katate_band || '';
@@ -768,6 +781,13 @@
                     level_display = '<span class="sp12-clear">' + clear_text + '</span>' +
                                    '<span class="sp12-slash">/</span>' +
                                    '<span class="sp12-hard">' + hard_text + '</span>';
+                } else if (!has_katate_display && enable_sp11 && (sp_11clear || sp_11hard)) {
+                    var sp11_clear_text = sp_11clear || '?';
+                    var sp11_hard_text = sp_11hard || '?';
+
+                    level_display = '<span class="sp11-clear">' + sp11_clear_text + '</span>' +
+                                   '<span class="sp12-slash">/</span>' +
+                                   '<span class="sp11-hard">' + sp11_hard_text + '</span>';
                 }
                 if (!has_katate_display && battle == 0 && dp_unofficial_lv != ""){
                     level_display = dp_unofficial_lv;

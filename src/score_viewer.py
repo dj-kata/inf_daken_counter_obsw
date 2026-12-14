@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QHeaderView,
     QCheckBox, QRadioButton, QButtonGroup, QLineEdit, QLabel, QGroupBox, QMessageBox
 )
-from PySide6.QtCore import Qt, Signal, Slot
+from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QBrush, QPainter, QFont, QPen
 from datetime import datetime
 from typing import Dict, List, Optional
@@ -168,7 +168,7 @@ class ScoreViewer(QMainWindow):
         self.config = config
         self.result_database = result_database
         self.rival_manager = rival_manager
-        self.scores: Dict[str, OneBestData] = {}  # key: (title, style, difficulty, battle)
+        self.scores: Dict[tuple, OneBestData] = {}  # key: (title, style, difficulty, battle)
         self.current_selected_score: Optional[OneBestData] = None  # 現在選択中の譜面
         self._rival_win_filter: Optional[str] = None  # "my_wins", "rival_wins", "draws", or None
         self._rival_win_filter_name: str = ""  # フィルタ対象のライバル名
@@ -344,7 +344,13 @@ class ScoreViewer(QMainWindow):
         search_label = QLabel("検索:")
         self.search_box = QLineEdit()
         self.search_box.setPlaceholderText("曲名で検索...")
-        self.search_box.textChanged.connect(self.on_filter_changed)
+        self.search_box.setClearButtonEnabled(True)
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(150)
+        self._search_timer.timeout.connect(self._refresh_filters)
+        self.search_box.textChanged.connect(self._on_search_changed)
+        self.search_box.returnPressed.connect(self._apply_pending_search)
         
         search_layout.addWidget(search_label)
         search_layout.addWidget(self.search_box)
@@ -726,23 +732,36 @@ class ScoreViewer(QMainWindow):
             # フィルター適用
             filtered_scores = self.apply_filters()
             
-            # テーブルクリア
             self.table.setRowCount(0)
-            
-            # データ追加
-            for score in filtered_scores:
-                self.add_table_row(score, show_bpi)
-            
-            # ソート再有効化
-            self.table.setSortingEnabled(True)
-            
+            self.table.setRowCount(len(filtered_scores))
+            failed_rows = []
+            for row, score in enumerate(filtered_scores):
+                try:
+                    self._fill_table_row(row, score, show_bpi)
+                except Exception as e:
+                    failed_rows.append(row)
+                    logger.error(
+                        f"譜面行の表示エラー ({getattr(score, 'title', '')}): {e}"
+                    )
+                    logger.debug(traceback.format_exc())
+
+            # 不正な1件が後続の全行を空欄にしないよう、その行だけ除外する。
+            for row in reversed(failed_rows):
+                self.table.removeRow(row)
+
             # ステータス更新
-            self.statusBar().showMessage(f"{len(filtered_scores)}件の譜面を表示中")
+            displayed_count = len(filtered_scores) - len(failed_rows)
+            status = f"{displayed_count}件の譜面を表示中"
+            if failed_rows:
+                status += f"（表示できないデータ: {len(failed_rows)}件）"
+            self.statusBar().showMessage(status)
         
         except Exception as e:
             logger.error(f"テーブル更新エラー: {e}")
             logger.error(traceback.format_exc())
-    
+        finally:
+            self.table.setSortingEnabled(True)
+
     def _get_basic_filtered_scores(self) -> List[OneBestData]:
         """基本フィルタ（Style/Level/検索）のみを適用したスコアリストを返す"""
         filtered = []
@@ -829,13 +848,7 @@ class ScoreViewer(QMainWindow):
 
         return filtered
     
-    def add_table_row(self, score: OneBestData, show_bpi: bool = False):
-        """テーブルに1行追加"""
-        row = self.table.rowCount()
-        self.table.insertRow(row)
-        
-        # Lv（常に公式レベルを表示）
-        item = SortableItem(f"☆{score.level}")
+    def _fill_table_row(self, row: int, score: OneBestData, show_bpi: bool):
         # 挑戦者 (column 0)
         challenger_key = (score.title, score.chart)
         challenger_name = self._challenges.get(challenger_key, "")
@@ -846,8 +859,9 @@ class ScoreViewer(QMainWindow):
         self.table.setItem(row, 0, item)
 
         # Lv (column 1)
-        item = SortableItem(f"☆{score.level}")
-        item.setData(Qt.UserRole, int(score.level))
+        level = int(score.level) if score.level else 0
+        item = SortableItem(f"☆{level}" if level else "☆?")
+        item.setData(Qt.UserRole, level)
         item.setTextAlignment(Qt.AlignCenter)
         self.table.setItem(row, 1, item)
 
@@ -855,15 +869,16 @@ class ScoreViewer(QMainWindow):
         unofficial_str = ""
         unofficial_value = None
         if score.style == play_style.dp and not score.is_battle:
-            if type(score.songinfo.dp_unofficial) == float:
-                unofficial_str = str(score.songinfo.dp_unofficial)
-                unofficial_value = score.songinfo.dp_unofficial
+            value = getattr(score.songinfo, 'dp_unofficial', None)
+            if isinstance(value, float):
+                unofficial_str = str(value)
+                unofficial_value = value
 
         item = SortableItem(unofficial_str)
         if unofficial_value is not None:
             item.setData(Qt.UserRole, unofficial_value)
         else:
-            item.setData(Qt.UserRole, float(score.level)-0.001)
+            item.setData(Qt.UserRole, level - 0.001)
         item.setTextAlignment(Qt.AlignCenter)
         self.table.setItem(row, 2, item)
 
@@ -873,9 +888,10 @@ class ScoreViewer(QMainWindow):
         self.table.setItem(row, 3, item)
 
         # 譜面 (column 4)
-        chart_name, chart_color = self.get_chart_info(score.chart)
-        item = SortableItem(score.chart)
-        item.setData(Qt.UserRole, score.difficulty.value)
+        chart = score.chart or "?"
+        _, chart_color = self.get_chart_info(chart)
+        item = SortableItem(chart)
+        item.setData(Qt.UserRole, getattr(score.difficulty, 'value', -1))
         item.setTextAlignment(Qt.AlignCenter)
         if chart_color:
             set_item_background(item, chart_color)
@@ -887,7 +903,7 @@ class ScoreViewer(QMainWindow):
         item.setTextAlignment(Qt.AlignCenter)
         if lamp_color:
             set_item_background(item, lamp_color)
-        item.setData(Qt.UserRole, score.lamp.value)
+        item.setData(Qt.UserRole, getattr(score.lamp, 'value', -1))
         self.table.setItem(row, 5, item)
 
         # BPI (column 6)
@@ -1002,7 +1018,7 @@ class ScoreViewer(QMainWindow):
         except:
             return ("NO PLAY", QColor(200, 200, 200))
     
-    def update_rival_table(self, score: OneBestData):
+    def update_rival_table(self, score: Optional[OneBestData]):
         """ライバル欄を更新（自己ベスト + ライバルスコアをスコア降順で表示）"""
         try:
             self.rival_table.setRowCount(0)
@@ -1103,7 +1119,7 @@ class ScoreViewer(QMainWindow):
         except Exception as e:
             logger.error(f"ライバル欄更新エラー: {e}")
     
-    def update_playlog_table(self, score: OneBestData):
+    def update_playlog_table(self, score: Optional[OneBestData]):
         """プレーログ欄を更新（選択中の曲のプレーログを表示）"""
         try:
             self.playlog_table.setRowCount(0)
@@ -1279,24 +1295,8 @@ class ScoreViewer(QMainWindow):
                     # データベースを保存
                     self.result_database.save()
                     
-                    # スコアデータを再読み込み
-                    self.load_scores()
-                    
-                    # テーブル更新
-                    self.update_table()
-                    
-                    # 現在選択中の譜面があればプレーログとライバル欄も更新
-                    if self.current_selected_score:
-                        key = (
-                            self.current_selected_score.title,
-                            self.current_selected_score.style,
-                            self.current_selected_score.difficulty
-                        )
-                        if key in self.scores:
-                            self.current_selected_score = self.scores[key]
-                            self.update_playlog_table(self.current_selected_score)
-                            self.update_rival_table(self.current_selected_score)
-                    
+                    self.refresh_data()
+
                     QMessageBox.information(self, "完了", "プレーログを削除しました。")
                     logger.info(f"プレーログを削除: {result_to_delete.title} {date_str}")
                 else:
@@ -1341,29 +1341,33 @@ class ScoreViewer(QMainWindow):
         self.update_table()
         self.save_filter_state()
 
-    @Slot()
-    def on_filter_changed(self, arg=None):
-        """フィルター変更時
-        
-        Args:
-            arg: ラジオボタンのtoggled(bool)または検索ボックスのtextChanged(str)からの引数
-        """
-        # テーブルが初期化されていない場合は何もしない
-        if not hasattr(self, 'table'):
-            return
-        
-        # ラジオボタンのtoggledシグナルから呼ばれた場合（argがbool）
-        # checked=Falseなら何もしない（ボタンが外れた時ではなく、新しいボタンがチェックされた時だけ処理）
-        if isinstance(arg, bool) and not arg:
-            return
+    @Slot(str)
+    def _on_search_changed(self, text: str):
+        if text:
+            self._search_timer.start()
+        else:
+            self._refresh_filters()
 
+    @Slot()
+    def _apply_pending_search(self):
+        if self._search_timer.isActive():
+            self._refresh_filters()
+
+    @Slot(bool)
+    def on_filter_changed(self, checked=True):
+        """スタイルの選択時とレベル変更時だけ設定を保存する。"""
+        if checked and hasattr(self, 'table'):
+            self._refresh_filters()
+            self.save_filter_state()
+
+    def _refresh_filters(self):
+        self._search_timer.stop()
         self.update_table()
 
         # 勝敗バーが表示中なら数値を再計算
         if self.win_loss_bar.isVisible() and self.win_loss_bar.rival_name:
             my_wins, rival_wins, draws = self._compute_win_loss(self.win_loss_bar.rival_name)
             self.win_loss_bar.set_data(my_wins, rival_wins, draws, self.win_loss_bar.rival_name)
-        self.save_filter_state()
     
     @Slot()
     def on_level_all_changed(self):
@@ -1419,17 +1423,12 @@ class ScoreViewer(QMainWindow):
         
         # 現在選択中の譜面があればプレーログとライバル欄も更新
         if self.current_selected_score:
-            # 最新のスコアデータを取得
-            key = (
-                self.current_selected_score.title,
-                self.current_selected_score.style,
-                self.current_selected_score.difficulty
-            )
-            if key in self.scores:
-                self.current_selected_score = self.scores[key]
-                self.update_playlog_table(self.current_selected_score)
-                self.update_rival_table(self.current_selected_score)
-    
+            score = self.current_selected_score
+            key = (score.title, score.style, score.difficulty, bool(score.is_battle))
+            self.current_selected_score = self.scores.get(key)
+            self.update_playlog_table(self.current_selected_score)
+            self.update_rival_table(self.current_selected_score)
+
     @Slot()
     def _on_rivals_loaded(self):
         """ライバルデータ取得完了"""
@@ -1583,11 +1582,9 @@ class ScoreViewer(QMainWindow):
 
     def closeEvent(self, event):
         """ウィンドウを閉じる時"""
-        # 設定を保存
-        self.save_filter_state()
         geo = self.geometry()
         self.config.score_viewer_geometry = [geo.x(), geo.y(), geo.width(), geo.height()]
-        self.config.save_config()
+        self.save_filter_state()
         logger.info("スコアビューワを終了しました")
         event.accept()
 

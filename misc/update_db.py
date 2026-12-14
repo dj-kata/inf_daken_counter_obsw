@@ -10,9 +10,11 @@ from bs4 import BeautifulSoup
 try:
     from . import update_katate_difficulty
     from . import update_sp_level_difficulty
+    from . import update_sp11_difficulty
 except ImportError:
     import update_katate_difficulty
     import update_sp_level_difficulty
+    import update_sp11_difficulty
 
 from src.logger import get_logger
 from src.classes import * 
@@ -23,6 +25,8 @@ OUT_DIR = Path('out')
 DEFAULT_KATATE_CSV = Path('misc/katate_difficulty.csv')
 DEFAULT_SP_LEVEL_9_CSV = Path('misc/sp_level_difficulty_9.csv')
 DEFAULT_SP_LEVEL_10_CSV = Path('misc/sp_level_difficulty_10.csv')
+DEFAULT_SP11_CLEAR_HTML = Path('misc/sp11_difficulty_clear.html')
+DEFAULT_SP11_HARD_HTML = Path('misc/sp11_difficulty_hard.html')
 DEFAULT_DP_UNOFFICIAL_MAX_VERSION = 34
 
 
@@ -113,6 +117,28 @@ def parse_args():
         '--download-sp-level-difficulty',
         action='store_true',
         help='download SP level 9/10 clear difficulty CSVs during update_db',
+    )
+    parser.add_argument(
+        '--skip-sp11-difficulty',
+        action='store_true',
+        help='skip updating SP level 11 normal/hard difficulty after songinfo generation',
+    )
+    parser.add_argument(
+        '--sp11-clear-html',
+        type=Path,
+        default=DEFAULT_SP11_CLEAR_HTML,
+        help='use a saved SP level 11 normal-gauge difficulty HTML page',
+    )
+    parser.add_argument(
+        '--sp11-hard-html',
+        type=Path,
+        default=DEFAULT_SP11_HARD_HTML,
+        help='use a saved SP level 11 hard-gauge difficulty HTML page',
+    )
+    parser.add_argument(
+        '--download-sp11-difficulty',
+        action='store_true',
+        help='download SP level 11 normal/hard difficulty pages during update_db',
     )
     parser.add_argument(
         '--dp-unofficial-max-version',
@@ -715,4 +741,25 @@ else:
             f"{sp9_csv} and/or {sp10_csv} not found. "
             "Download both Google Sheets CSVs there or pass "
             "--download-sp-level-difficulty."
+        )
+
+if getattr(args, 'skip_sp11_difficulty', False):
+    print("skipping SP level 11 normal/hard difficulty update")
+else:
+    sp11_clear_html = getattr(args, 'sp11_clear_html', DEFAULT_SP11_CLEAR_HTML)
+    sp11_hard_html = getattr(args, 'sp11_hard_html', DEFAULT_SP11_HARD_HTML)
+    if sp11_clear_html.exists() and sp11_hard_html.exists():
+        print("updating SP level 11 normal/hard difficulty from saved HTML pages")
+        update_sp11_difficulty.main([
+            '--clear-html', str(sp11_clear_html),
+            '--hard-html', str(sp11_hard_html),
+        ])
+    elif getattr(args, 'download_sp11_difficulty', False):
+        print("updating SP level 11 normal/hard difficulty from download...")
+        update_sp11_difficulty.main([])
+    else:
+        print(
+            "skipping SP level 11 normal/hard difficulty update: "
+            f"{sp11_clear_html} and/or {sp11_hard_html} not found. "
+            "Save both wiki pages there or pass --download-sp11-difficulty."
         )

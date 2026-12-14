@@ -84,6 +84,7 @@ class ResultStatsWriter:
         sp12_hard:clear_lamp=None,
         songinfo=None,
         enable_katate_difficulty_display=False,
+        enable_sp11_difficulty_display=False,
         lane_layout=None,
         average_release=None,
         position=(600, 405),  # (x, y) 座標で指定
@@ -165,11 +166,27 @@ class ResultStatsWriter:
         self._draw_text_with_glow(draw, (content_x + 92, y), level_text, self.sub_font,
                                   fill=(120, 245, 255), glow_color=(0, 100, 120))
 
-        extra_level_text = self._format_extra_level_text(play_style, songinfo, sp12_clear, sp12_hard)
+        extra_level_text = self._format_extra_level_text(
+            play_style, songinfo, sp12_clear, sp12_hard,
+            enable_sp11_difficulty_display,
+        )
         if extra_level_text:
-            extra = self._truncate_text(draw, extra_level_text, self.small_font, content_w - 215)
-            self._draw_text_with_glow(draw, (content_x + 215, y + 4), extra, self.small_font,
-                                      fill=(235, 245, 255), glow_color=(35, 35, 45))
+            sp11_parts = self._format_sp11_extra_parts(
+                play_style, songinfo, sp12_clear, sp12_hard,
+                enable_sp11_difficulty_display,
+            )
+            if sp11_parts:
+                extra_x = content_x + 215
+                for text, fill in sp11_parts:
+                    self._draw_text_with_glow(
+                        draw, (extra_x, y + 4), text, self.small_font,
+                        fill=fill, glow_color=(35, 35, 45),
+                    )
+                    extra_x += draw.textlength(text, font=self.small_font)
+            else:
+                extra = self._truncate_text(draw, extra_level_text, self.small_font, content_w - 215)
+                self._draw_text_with_glow(draw, (content_x + 215, y + 4), extra, self.small_font,
+                                          fill=(235, 245, 255), glow_color=(35, 35, 45))
         y += 45
 
         if lamp in _LAMP_DISPLAY:
@@ -252,19 +269,38 @@ class ResultStatsWriter:
             return ""
         return marks[value] if 1 <= value < len(marks) else ""
 
-    def _format_extra_level_text(self, play_style_value, songinfo, sp12_clear, sp12_hard):
+    def _format_extra_level_text(
+            self, play_style_value, songinfo, sp12_clear, sp12_hard,
+            enable_sp11=False):
         if play_style_value == play_style.dp and songinfo:
             dp_unofficial = getattr(songinfo, "dp_unofficial", None)
             if dp_unofficial:
                 return f"({dp_unofficial})"
         if sp12_clear or sp12_hard:
             return f"({sp12_clear or '?'}/{sp12_hard or '?'})"
-        if songinfo:
+        if enable_sp11 and songinfo:
             sp11_clear = getattr(songinfo, "sp11_clear", None)
             sp11_hard = getattr(songinfo, "sp11_hard", None)
             if sp11_clear or sp11_hard:
                 return f"({sp11_clear or '?'}/{sp11_hard or '?'})"
         return ""
+
+    def _format_sp11_extra_parts(
+            self, play_style_value, songinfo, sp12_clear, sp12_hard,
+            enable_sp11=False):
+        """Return colored SP☆11 normal/hard fragments for result images."""
+        if (play_style_value != play_style.sp or not songinfo
+                or sp12_clear or sp12_hard or not enable_sp11):
+            return []
+        sp11_clear = getattr(songinfo, "sp11_clear", None)
+        sp11_hard = getattr(songinfo, "sp11_hard", None)
+        if not (sp11_clear or sp11_hard):
+            return []
+        return [
+            (f"({sp11_clear or '?'}", (182, 255, 112)),
+            ("/", (235, 245, 255)),
+            (f"{sp11_hard or '?'})", (255, 176, 96)),
+        ]
 
     def _format_arena_average_text(self, averages, fallback_text):
         if averages:
