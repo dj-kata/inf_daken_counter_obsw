@@ -1,11 +1,12 @@
 # INFINITAS打鍵カウンタ
 
 beatmania IIDX INFINITASのプレー画面から、打鍵数やスコアを記録するツールです。
-SP・DPに対応し、OBSへの情報表示やスマホでのスコア確認にも使えます。
+SP・DP（1P・2P・DPを自動判別）に対応し、OBSへの情報表示やスマホでのスコア確認にも使えます。
+画面に表示された判定を画像処理で読み取り、プレー中の打鍵数や判定の内訳を集計します。
 
 主な機能
 
-- 詳細なプレーログの記録
+- 詳細なプレーログの記録（自己ベスト更新がないプレー、Double Battle、速度変更時も対象）
 - リザルト画像の自動保存
     - ライバル欄のカット・ぼかし
     - 詳細ビューの重畳
@@ -26,6 +27,8 @@ SP・DPに対応し、OBSへの情報表示やスマホでのスコア確認に�
 ![打鍵カウンタを利用した配信画面の例](images/whole_sample.png)
 ![自動保存されるリザルト画像の例](images/result_sample.png)
 ![メイン画面の例](images/main_screen.png)
+
+[配信での動作例（YouTube）](https://youtu.be/6oGS0dvHhGQ)
 
 ## 打鍵カウンタの導入方法
 
@@ -51,12 +54,16 @@ SP・DPに対応し、OBSへの情報表示やスマホでのスコア確認に�
 - [設定画面で設定できること](settings.md) — 基本設定の各タブと初期値を確認できます。
 画像保存、スマホ連携、ライバル登録など、目的ごとの手順にも移動できます。
 
+## 関連アプリ
+
+- [INFINITAS PLAYBOOK](https://infinitas-playbook-beta.pages.dev/)：プレーログの確認、各種難易度表の表示
+- [Track Browser](https://sites.google.com/view/track-browser/home)：スマホからのリザルト確認
+- [Otoge Input Viewer](https://github.com/dj-kata/otoge_input_viewer)：鍵盤・スクラッチ入力の可視化と集計。[打鍵カウンタとの連携方法](features.md#otoge-input-viewer)
+
 ## ダウンロード・更新情報
 
 - [最新版のReleaseページ](https://github.com/dj-kata/inf_daken_counter_obsw/releases/latest)
 - [バージョンごとの更新情報](releases.md)
-
-不具合や要望は[GitHub Issues](https://github.com/dj-kata/inf_daken_counter_obsw/issues)へお寄せください。
 
 ## 利用・クレジット
 
@@ -69,4 +76,9 @@ INFINITAS打鍵カウンタ
 https://github.com/dj-kata/inf_daken_counter_obsw
 ```
 
-作者の連絡先は [X（@cold_planet_）](https://x.com/cold_planet_) です。バグ報告や要望についてはは[Issues](https://github.com/dj-kata/inf_daken_counter_obsw/issues)を利用してください。
+使用しているOSS:
+
+- [inf-notebook](https://github.com/kaktuswald/inf-notebook)（曲名認識・リザルト情報取得）
+- [RandomLaneAnalysis_OCR](https://github.com/yuki-RAI01/RandomLaneAnalysis_OCR)（レーン配置認識）
+
+作者の連絡先は [X（@cold_planet_）](https://x.com/cold_planet_) です。バグ報告や要望については[Issues](https://github.com/dj-kata/inf_daken_counter_obsw/issues)を利用してください。
