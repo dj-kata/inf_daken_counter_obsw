@@ -49,8 +49,7 @@ MISSING_CHART_RECT = (925, 407, 305, 80)
 # Between the clear-rate bar and rival-score panel on the selection screen.
 SELECT_DIFFICULTY_RECT = (628, 667, 620, 80)
 DAILY_STATS_SIZE = (390, 58)
-CLOCK_SIZE = (118, 58)
-CLOCK_RECT = ((1920 - CLOCK_SIZE[0]) // 2, 18, *CLOCK_SIZE)
+DAILY_STATS_CLOCK_HEIGHT = 34
 LOG_TEXT_SCALES = {'small': 1.0, 'medium': 1.25, 'large': 1.5}
 LOG_MAX_ROWS = {
     'song_history': {'medium': 16, 'large': 13},
@@ -104,8 +103,10 @@ def scaled_rect(rect, game_bbox):
             max(1, round(width * sx)), max(1, round(height * sy)))
 
 
-def daily_stats_rect(position):
+def daily_stats_rect(position, show_clock=False):
     width, height = DAILY_STATS_SIZE
+    if show_clock:
+        height += DAILY_STATS_CLOCK_HEIGHT
     margin = 18
     positions = {
         'top_left': (margin, margin),
@@ -379,59 +380,59 @@ class DailyStatsOverlay(OverlayWindow):
     def __init__(self):
         super().__init__()
         self.data = {}
+        self.show_clock = False
+        self.clock_text = ''
 
-    def set_data(self, data):
+    def set_data(self, data, show_clock=False):
         data = data or {}
+        changed = data != self.data or show_clock != self.show_clock
         if data != self.data:
             self.data = dict(data)
+        self.show_clock = show_clock
+        if show_clock:
+            text = QTime.currentTime().toString('HH:mm')
+            if text != self.clock_text:
+                self.clock_text = text
+                changed = True
+        if changed:
             self.update()
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.scale(self.width() / DAILY_STATS_SIZE[0], self.height() / DAILY_STATS_SIZE[1])
-        rect = QRectF(1, 1, DAILY_STATS_SIZE[0] - 2, DAILY_STATS_SIZE[1] - 2)
+        panel_width, stats_height = DAILY_STATS_SIZE
+        clock_height = DAILY_STATS_CLOCK_HEIGHT if self.show_clock else 0
+        height = stats_height + clock_height
+        painter.scale(self.width() / panel_width, self.height() / height)
+        rect = QRectF(1, 1, panel_width - 2, height - 2)
         painter.setBrush(QColor(5, 12, 22, 210))
         painter.setPen(QPen(QColor('#28cfff'), 2))
         painter.drawRoundedRect(rect, 7, 7)
+        if self.show_clock:
+            painter.setPen(QPen(QColor('#28cfff'), 1))
+            painter.drawLine(1, clock_height, panel_width - 1, clock_height)
+            painter.setPen(QColor('#ffffff'))
+            painter.setFont(QFont('Consolas', 18, QFont.Bold))
+            painter.drawText(
+                QRectF(1, 1, panel_width - 2, clock_height - 1),
+                Qt.AlignCenter,
+                self.clock_text,
+            )
         values = daily_stats_values(self.data)
         widths = (90, 155, 120)
         x = 12
-        for (label, value), width in zip(values, widths):
+        for (label, value), column_width in zip(values, widths):
             painter.setPen(QColor('#a9b8c8'))
             painter.setFont(QFont('Arial', 9, QFont.Bold))
-            painter.drawText(QRectF(x, 7, width, 14), Qt.AlignLeft | Qt.AlignVCenter, label)
+            painter.drawText(
+                QRectF(x, clock_height + 7, column_width, 14), Qt.AlignLeft | Qt.AlignVCenter, label
+            )
             painter.setPen(QColor('#ffffff'))
             painter.setFont(QFont('Consolas', 20, QFont.Bold))
-            painter.drawText(QRectF(x, 20, width, 31), Qt.AlignLeft | Qt.AlignVCenter, value)
-            x += width
-
-
-class ClockOverlay(OverlayWindow):
-    """The local clock shares the daily stats overlay's visibility."""
-
-    def __init__(self):
-        super().__init__()
-        self.clock_text = ''
-
-    def refresh_time(self):
-        text = QTime.currentTime().toString('HH:mm')
-        if text != self.clock_text:
-            self.clock_text = text
-            self.update()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        width, height = CLOCK_SIZE
-        painter.scale(self.width() / width, self.height() / height)
-        rect = QRectF(1, 1, width - 2, height - 2)
-        painter.setBrush(QColor(5, 12, 22, 210))
-        painter.setPen(QPen(QColor('#28cfff'), 2))
-        painter.drawRoundedRect(rect, 7, 7)
-        painter.setPen(QColor('#ffffff'))
-        painter.setFont(QFont('Consolas', 20, QFont.Bold))
-        painter.drawText(rect, Qt.AlignCenter, self.clock_text)
+            painter.drawText(
+                QRectF(x, clock_height + 20, column_width, 31), Qt.AlignLeft | Qt.AlignVCenter, value
+            )
+            x += column_width
 
 
 class HtmlLogOverlay(OverlayWindow):
@@ -517,7 +518,6 @@ class GameOverlay:
         self.missing_chart_window = None
         self.difficulty_window = None
         self.daily_stats_window = None
-        self.clock_window = None
         self._log_failed = False
         self._target = None
         self._game_bbox = None
@@ -586,7 +586,6 @@ class GameOverlay:
             (self.missing_chart_window, show_missing),
             (self.difficulty_window, show_difficulty),
             (self.daily_stats_window, show_daily),
-            (self.clock_window, show_clock),
         ):
             if window is not None and not visible:
                 window.hide()
@@ -624,25 +623,20 @@ class GameOverlay:
         if show_daily:
             if self.daily_stats_window is None:
                 self.daily_stats_window = DailyStatsOverlay()
-            self.daily_stats_window.set_data(daily_stats)
+            self.daily_stats_window.set_data(daily_stats, show_clock=show_clock)
             self.daily_stats_window.present(scaled_rect(
-                daily_stats_rect(self.config.overlay_daily_stats_position), bbox
+                daily_stats_rect(self.config.overlay_daily_stats_position, show_clock), bbox
             ))
-        if show_clock:
-            if self.clock_window is None:
-                self.clock_window = ClockOverlay()
-            self.clock_window.refresh_time()
-            self.clock_window.present(scaled_rect(CLOCK_RECT, bbox))
 
     def close(self):
         self._closed = True
         for window in (self.random_window, self.log_window, self.missing_chart_window,
-                       self.difficulty_window, self.daily_stats_window, self.clock_window):
+                       self.difficulty_window, self.daily_stats_window):
             if window is not None:
                 window.close()
                 window.deleteLater()
         self.random_window = self.log_window = self.missing_chart_window = None
-        self.difficulty_window = self.daily_stats_window = self.clock_window = None
+        self.difficulty_window = self.daily_stats_window = None
         self._target = None
         self._log_failed = False
         self._game_bbox = None

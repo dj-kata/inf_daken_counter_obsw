@@ -11,7 +11,8 @@ from PySide6.QtWidgets import QApplication, QTabWidget
 
 from src.classes import detect_mode
 from src.config import Config
-from src.game_overlay import (CLOCK_RECT, DAILY_STATS_SIZE, ClockOverlay, DailyStatsOverlay, GameOverlay, LOG_RECTS,
+from src.game_overlay import (DAILY_STATS_CLOCK_HEIGHT, DAILY_STATS_SIZE, DailyStatsOverlay,
+                              GameOverlay, LOG_RECTS,
                               RANDOM_PROFILES, SELECT_DIFFICULTY_RECT, OverlayWindow,
                               RandomLaneOverlay, daily_stats_rect,
                               daily_stats_period_matches, daily_stats_values, lane_colors,
@@ -191,6 +192,11 @@ class GameOverlayTests(unittest.TestCase):
         self.assertEqual(daily_stats_rect('bottom_left'), (18, 1080 - 18 - height, width, height))
         self.assertEqual(daily_stats_rect('bottom_right'),
                          (1920 - 18 - width, 1080 - 18 - height, width, height))
+        clock_height = height + DAILY_STATS_CLOCK_HEIGHT
+        self.assertEqual(
+            daily_stats_rect('bottom_right', True),
+            (1920 - 18 - width, 1080 - 18 - clock_height, width, clock_height),
+        )
 
     def test_daily_stats_values_never_use_commas(self):
         self.assertEqual(daily_stats_values({
@@ -434,22 +440,22 @@ class GameOverlayTests(unittest.TestCase):
             self.assertTrue(manager.daily_stats_window.isVisible())
 
     def test_clock_uses_local_24_hour_time_with_no_seconds(self):
-        clock = ClockOverlay()
-        self.addCleanup(clock.deleteLater)
-        with patch('src.game_overlay.QTime') as times, patch.object(clock, 'update') as repaint:
+        panel = DailyStatsOverlay()
+        self.addCleanup(panel.deleteLater)
+        with patch('src.game_overlay.QTime') as times, patch.object(panel, 'update') as repaint:
             times.currentTime.return_value = QTime(9, 5, 0)
-            clock.refresh_time()
-            self.assertEqual(clock.clock_text, '09:05')
+            panel.set_data({}, show_clock=True)
+            self.assertEqual(panel.clock_text, '09:05')
             times.currentTime.return_value = QTime(9, 5, 59)
-            clock.refresh_time()
+            panel.set_data({}, show_clock=True)
             repaint.assert_called_once()
             for hour, minute, expected in ((23, 59, '23:59'), (0, 0, '00:00')):
                 times.currentTime.return_value = QTime(hour, minute)
-                clock.refresh_time()
-                self.assertEqual(clock.clock_text, expected)
+                panel.set_data({}, show_clock=True)
+                self.assertEqual(panel.clock_text, expected)
             self.assertEqual(repaint.call_count, 3)
 
-    def test_clock_follows_daily_stats_and_places_independently(self):
+    def test_clock_adds_a_row_inside_daily_stats_panel(self):
         self.config.enable_game_overlay = True
         self.config.overlay_daily_stats_position = 'bottom_right'
         self.config.overlay_daily_stats_period = 'non_play'
@@ -458,43 +464,49 @@ class GameOverlayTests(unittest.TestCase):
         bbox = (-1920, 25, 0, 1105)
         with patch.object(manager, '_target_bbox', return_value=bbox) as target_bbox:
             manager.update(detect_mode.init, {}, 8767, capture_ready=False)
-            self.assertTrue(manager.daily_stats_window.isVisible())
-            self.assertIsNone(manager.clock_window)
+            panel = manager.daily_stats_window
+            self.assertTrue(panel.isVisible())
+            self.assertFalse(panel.show_clock)
             self.config.overlay_daily_stats_clock = True
             manager.update(detect_mode.init, {}, 8767, capture_ready=False)
-            clock = manager.clock_window
-            self.assertTrue(clock.isVisible())
-            self.assertEqual(clock._desktop_rect, scaled_rect(CLOCK_RECT, bbox))
-            self.assertEqual(CLOCK_RECT[0] * 2 + CLOCK_RECT[2], 1920)
+            self.assertIs(manager.daily_stats_window, panel)
+            self.assertTrue(panel.show_clock)
             self.assertEqual(
-                manager.daily_stats_window._desktop_rect,
-                scaled_rect(daily_stats_rect('bottom_right'), bbox),
+                panel._desktop_rect,
+                scaled_rect(daily_stats_rect('bottom_right', True), bbox),
             )
-            self.assertTrue(clock.windowFlags() & Qt.WindowTransparentForInput)
-            self.assertTrue(clock.testAttribute(Qt.WA_TransparentForMouseEvents))
+            self.assertTrue(panel.windowFlags() & Qt.WindowTransparentForInput)
+            self.assertTrue(panel.testAttribute(Qt.WA_TransparentForMouseEvents))
             moved_bbox = (-2560, -55, -1280, 665)
             target_bbox.return_value = moved_bbox
             manager.update(detect_mode.init, {}, 8767)
-            self.assertEqual(clock._desktop_rect, scaled_rect(CLOCK_RECT, moved_bbox))
+            self.assertEqual(
+                panel._desktop_rect,
+                scaled_rect(daily_stats_rect('bottom_right', True), moved_bbox),
+            )
             manager.update(detect_mode.play, {}, 8767)
-            self.assertFalse(clock.isVisible())
+            self.assertFalse(panel.isVisible())
             manager.update(detect_mode.init, {}, 8767)
-            self.assertTrue(clock.isVisible())
+            self.assertTrue(panel.isVisible())
             target_bbox.return_value = None
             manager.update(detect_mode.init, {}, 8767)
-            self.assertFalse(clock.isVisible())
+            self.assertFalse(panel.isVisible())
             target_bbox.return_value = bbox
             manager.update(detect_mode.init, {}, 8767)
             self.config.overlay_daily_stats_clock = False
             manager.update(detect_mode.init, {}, 8767)
-            self.assertFalse(clock.isVisible())
-            self.assertTrue(manager.daily_stats_window.isVisible())
+            self.assertTrue(panel.isVisible())
+            self.assertFalse(panel.show_clock)
+            self.assertEqual(
+                panel._desktop_rect,
+                scaled_rect(daily_stats_rect('bottom_right'), bbox),
+            )
             self.config.overlay_daily_stats_clock = True
             self.config.overlay_daily_stats = False
             manager.update(detect_mode.init, {}, 8767)
-            self.assertFalse(clock.isVisible())
+            self.assertFalse(panel.isVisible())
             manager.set_config(self.config)
-            self.assertIsNone(manager.clock_window)
+            self.assertIsNone(manager.daily_stats_window)
 
     def test_lane_number_setting_is_shared_by_both_log_screens(self):
         self.config.enable_game_overlay = True
