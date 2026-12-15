@@ -171,13 +171,13 @@ class ResultStatsWriter:
             enable_sp11_difficulty_display,
         )
         if extra_level_text:
-            sp11_parts = self._format_sp11_extra_parts(
+            extra_parts = self._format_sp_extra_parts(
                 play_style, songinfo, sp12_clear, sp12_hard,
                 enable_sp11_difficulty_display,
             )
-            if sp11_parts:
+            if extra_parts:
                 extra_x = content_x + 215
-                for text, fill in sp11_parts:
+                for text, fill in extra_parts:
                     self._draw_text_with_glow(
                         draw, (extra_x, y + 4), text, self.small_font,
                         fill=fill, glow_color=(35, 35, 45),
@@ -285,21 +285,27 @@ class ResultStatsWriter:
                 return f"({sp11_clear or '?'}/{sp11_hard or '?'})"
         return ""
 
-    def _format_sp11_extra_parts(
+    def _format_sp_extra_parts(
             self, play_style_value, songinfo, sp12_clear, sp12_hard,
             enable_sp11=False):
-        """Return colored SP☆11 normal/hard fragments for result images."""
-        if (play_style_value != play_style.sp or not songinfo
-                or sp12_clear or sp12_hard or not enable_sp11):
+        """Return normal/hard fragments in the same colors as history_cursong."""
+        if play_style_value != play_style.sp:
             return []
-        sp11_clear = getattr(songinfo, "sp11_clear", None)
-        sp11_hard = getattr(songinfo, "sp11_hard", None)
-        if not (sp11_clear or sp11_hard):
+        if sp12_clear or sp12_hard:
+            clear, hard = sp12_clear, sp12_hard
+            clear_fill, hard_fill = (158, 231, 255), (255, 134, 180)
+        elif enable_sp11 and songinfo:
+            clear = getattr(songinfo, "sp11_clear", None)
+            hard = getattr(songinfo, "sp11_hard", None)
+            clear_fill, hard_fill = (182, 255, 112), (255, 176, 96)
+        else:
+            return []
+        if not (clear or hard):
             return []
         return [
-            (f"({sp11_clear or '?'}", (182, 255, 112)),
+            (f"({clear or '?'}", clear_fill),
             ("/", (235, 245, 255)),
-            (f"{sp11_hard or '?'})", (255, 176, 96)),
+            (f"{hard or '?'})", hard_fill),
         ]
 
     def _format_arena_average_text(self, averages, fallback_text):
