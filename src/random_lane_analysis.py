@@ -12,6 +12,7 @@ import sqlite3
 import threading
 import time
 from contextlib import closing
+from dataclasses import dataclass
 from functools import wraps
 from pathlib import Path
 
@@ -44,7 +45,7 @@ COLOR_RANGES = (
 )
 MIN_ACTIVE_PIXELS = 8
 MIN_ACTIVE_RATIO = 0.035
-# Event detection now follows upstream rising edges without frame merging.
+# Saved REGULAR/MIRROR charts still use upstream rising edges without merging.
 CHART_DATA_VERSION = 6
 WHITE_LANE_MARGIN = 0.15
 BLACK_LANE_MARGIN = 0.08
@@ -63,11 +64,12 @@ class NoteDetector:
     def __init__(self, roi, band=DEFAULT_BAND):
         self.roi = tuple(map(int, roi))
         self.band = tuple(map(int, band))
-        self.last_lane_state = [False] * 7
-        self.event_counter = 0
+        self.reset()
 
     def reset(self):
         self.last_lane_state = [False] * 7
+        self.last_lane_evidence = [False] * 7
+        self.subthreshold_onsets = frozenset()
         self.event_counter = 0
 
     def detect(self, rgb_image):
@@ -76,6 +78,7 @@ class NoteDetector:
         band_y2 = max(0, min(height, self.band[1]))
         band_image = rgb_image[y + band_y1:y + band_y2, x:x + width]
         if band_y2 <= band_y1 or band_image.size == 0:
+            self.subthreshold_onsets = frozenset()
             return None, []
 
         hsv = cv2.cvtColor(band_image, cv2.COLOR_RGB2HSV)
@@ -86,6 +89,7 @@ class NoteDetector:
             combined = mask if combined is None else cv2.bitwise_or(combined, mask)
 
         lane_state = []
+        lane_evidence = []
         for lane_index in range(7):
             lane_x1 = round(LANE_BOUNDARIES_RATIO[lane_index] * width)
             lane_x2 = round(LANE_BOUNDARIES_RATIO[lane_index + 1] * width)
@@ -94,16 +98,29 @@ class NoteDetector:
             lane_mask = combined[:, lane_x1 + margin:lane_x2 - margin]
             if lane_mask.size == 0:
                 lane_state.append(False)
+                lane_evidence.append(False)
                 continue
             pixels = cv2.countNonZero(lane_mask)
-            ratio = pixels / max(1, lane_mask.shape[0] * lane_mask.shape[1])
-            lane_state.append(pixels >= MIN_ACTIVE_PIXELS and ratio >= MIN_ACTIVE_RATIO)
+            ratio = pixels / lane_mask.size
+            evidence = pixels >= MIN_ACTIVE_PIXELS
+            lane_evidence.append(evidence)
+            lane_state.append(evidence and ratio >= MIN_ACTIVE_RATIO)
 
         rising_lanes = [
             index + 1
             for index, (old, new) in enumerate(zip(self.last_lane_state, lane_state))
             if new and not old
         ]
+        # Weak evidence never becomes a rising edge by itself. Retain only
+        # onsets so a long-lived highlight can't trigger a split repair.
+        self.subthreshold_onsets = frozenset(
+            index + 1
+            for index, (previous, evidence, active) in enumerate(
+                zip(self.last_lane_evidence, lane_evidence, lane_state)
+            )
+            if evidence and not previous and not active
+        )
+        self.last_lane_evidence = lane_evidence
         self.last_lane_state = lane_state
         if not rising_lanes:
             return None, []
@@ -150,6 +167,25 @@ def _required_normal_events(events):
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class _LaneObservation:
+    """Unmerged evidence from one processed capture frame."""
+
+    frame: int
+    rising: frozenset[int]
+    active: frozenset[int] = frozenset()
+    weak_onsets: frozenset[int] = frozenset()
+
+
+@dataclass(slots=True)
+class _PendingSplit:
+    first: _LaneObservation
+    missing: frozenset[int]
+    candidates: list[tuple[int, ...]]
+    # Populated only after the expected missing key rises on the next frame.
+    next_pair_index: int | None = None
+
+
 class RandomMappingAnalyzer:
     def __init__(self, normal_events):
         self.normal_events = normal_events
@@ -158,6 +194,65 @@ class RandomMappingAnalyzer:
         self.layout = None
         self.failed = False
         self.failure_reason = None
+        self._pending_split = None
+
+    @property
+    def waiting_for_split_frame(self):
+        return self._pending_split is not None and self._pending_split.next_pair_index is None
+
+    def add_observation(self, observation: _LaneObservation):
+        """Recover one well-supported split chord, without changing exact matching."""
+        if self.failed or self.layout:
+            return
+        pending = self._pending_split
+        if pending is not None:
+            if pending.next_pair_index is None:
+                if (observation.frame == pending.first.frame + 1
+                        and observation.rising == pending.missing
+                        and pending.first.rising <= observation.active):
+                    pending.next_pair_index = self.pair_index + 1
+                    return
+            elif not observation.rising:
+                return
+            else:
+                verified = self._match(pending.next_pair_index, observation.rising, pending.candidates)
+                pending.next_pair_index += 1
+                if len(verified) == 1:
+                    # Keep pre-split partial results until the exact suffix has
+                    # corroborated a unique mapping. Never publish speculation.
+                    self._pending_split = None
+                    self.candidates = verified
+                    split_event_no = self.pair_index + 1
+                    self.pair_index = pending.next_pair_index
+                    self.layout = _layout_text(verified[0])
+                    logger.info("RANDOM同時押し分裂を補正 event=%s", split_event_no)
+                    return
+                if verified and pending.next_pair_index < len(self.normal_events):
+                    pending.candidates = verified
+                    return
+            self._pending_split = None
+            self.add(pending.first.rising)
+            return
+
+        if not observation.rising:
+            return
+        if (self.pair_index + 1 < len(self.normal_events)
+                and len(observation.rising) + 1 == len(self.normal_events[self.pair_index]["event_lanes"])
+                and len(observation.weak_onsets) == 1
+                and observation.rising.isdisjoint(observation.weak_onsets)):
+            combined = observation.rising | observation.weak_onsets
+            candidates = self._match(self.pair_index, combined, self.candidates)
+            if candidates:
+                self._pending_split = _PendingSplit(observation, observation.weak_onsets, candidates)
+                return
+        self.add(observation.rising)
+
+    def _match(self, pair_index, random_lanes, candidates):
+        normal_lanes = self.normal_events[pair_index]["event_lanes"]
+        return [
+            permutation for permutation in candidates
+            if {permutation[lane - 1] for lane in normal_lanes} == random_lanes
+        ]
 
     def add(self, random_lanes):
         if self.failed or self.layout or self.pair_index >= len(self.normal_events):
@@ -174,11 +269,7 @@ class RandomMappingAnalyzer:
                 f"イベント{event_no}: 正規{sorted(normal_lanes)} / RANDOM{sorted(random_lanes)}"
             )
         else:
-            self.candidates = [
-                permutation
-                for permutation in self.candidates
-                if {permutation[lane - 1] for lane in normal_lanes} == random_lanes
-            ]
+            self.candidates = self._match(self.pair_index, random_lanes, self.candidates)
             if not self.candidates:
                 self.failure_reason = (
                     f"イベント{event_no}: 正規{sorted(normal_lanes)} / RANDOM{sorted(random_lanes)}"
@@ -348,7 +439,7 @@ class RandomLaneAnalysis:
             "registered_events": None,
             "existing_events": None,
             "recording_identified": False,
-            "analyzed_events": [],
+            "analyzed_events": [],  # original observations, so a corrected chart can retry
         }
         self.detectors[side].reset()
 
@@ -429,13 +520,26 @@ class RandomLaneAnalysis:
                 return
         if self.mode == "record" and self.recorder.complete:
             return
-        event_no, lanes = self.detectors[self.side].detect(rgb[:, :, :3])
-        if not lanes:
-            return
-
-        if self.mode == "observe":
-            if self._play_context is not None:
-                self._play_context["analyzed_events"].append(list(lanes))
+        detector = self.detectors[self.side]
+        event_no, lanes = detector.detect(rgb[:, :, :3])
+        if self.mode in ("analyze", "observe"):
+            self._observation_frame += 1
+            if lanes:
+                observation = _LaneObservation(
+                    self._observation_frame,
+                    frozenset(lanes),
+                    frozenset(i for i, active in enumerate(detector.last_lane_state, 1) if active),
+                    detector.subthreshold_onsets,
+                )
+                if self._play_context is not None:
+                    self._play_context["analyzed_events"].append(observation)
+            else:
+                if self.mode == "observe" or not self.analyzer.waiting_for_split_frame:
+                    return
+                observation = _LaneObservation(self._observation_frame, frozenset())
+            if self.mode == "observe":
+                return
+        elif not lanes:
             return
 
         if self.mode == "record":
@@ -456,8 +560,6 @@ class RandomLaneAnalysis:
                     message=f"正規譜面データを取得中（{len(self.recorder.events)}イベント）",
                 )
         elif self.mode == "analyze":
-            if self._play_context is not None:
-                self._play_context["analyzed_events"].append(list(lanes))
             pair_index = self.analyzer.pair_index
             normal_lanes = (
                 self.analyzer.normal_events[pair_index]["event_lanes"]
@@ -465,15 +567,18 @@ class RandomLaneAnalysis:
                 else []
             )
             candidates_before = len(self.analyzer.candidates)
-            self.analyzer.add(lanes)
-            logger.info(
-                "RANDOM解析 event=%s normal=%s random=%s candidates=%d->%d",
-                event_no,
-                normal_lanes,
-                sorted(lanes),
-                candidates_before,
-                len(self.analyzer.candidates),
-            )
+            self.analyzer.add_observation(observation)
+            if event_no is None and not self.analyzer.failed:
+                return
+            if event_no is not None:
+                logger.info(
+                    "RANDOM解析 event=%s normal=%s random=%s candidates=%d->%d",
+                    event_no,
+                    normal_lanes,
+                    sorted(lanes),
+                    candidates_before,
+                    len(self.analyzer.candidates),
+                )
             previous_layout = self.result_layout
             partial_layout = self.analyzer.get_partial_layout()
             if partial_layout:
@@ -620,8 +725,8 @@ class RandomLaneAnalysis:
             return
         analyzer = RandomMappingAnalyzer(normal_events)
         partial_layout = None
-        for lanes in observed_events:
-            analyzer.add(lanes)
+        for observation in observed_events:
+            analyzer.add_observation(observation)
             partial_layout = analyzer.get_partial_layout() or partial_layout
             if analyzer.layout or analyzer.failed:
                 break
@@ -630,6 +735,7 @@ class RandomLaneAnalysis:
     def _reset_session(self, *, clear_result_layout=False):
         self.mode = None
         self.side = None
+        self._observation_frame = 0
         self.option_name = ""
         self.chart_key = None
         self.chart_meta = None
