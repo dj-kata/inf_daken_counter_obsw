@@ -4,7 +4,7 @@ import unittest
 
 from PIL import Image, ImageDraw
 
-from src.classes import average_release, clear_lamp, difficulty, play_style
+from src.classes import average_release, clear_lamp, difficulty, play_style, unofficial_difficulty
 from src.result_stats_writer import ResultStatsWriter
 from src.songinfo import OneSongInfo
 
@@ -105,7 +105,7 @@ class ResultStatsWriterReleaseGraphTests(unittest.TestCase):
             "",
         )
         self.assertEqual(
-            self.writer._format_sp11_extra_parts(
+            self.writer._format_sp_extra_parts(
                 play_style.sp, song, None, None, enable_sp11=True
             ),
             [
@@ -114,6 +114,68 @@ class ResultStatsWriterReleaseGraphTests(unittest.TestCase):
                 ("個人差A)", (255, 176, 96)),
             ],
         )
+
+
+    def test_sp12_uses_history_colors_for_both_grades_and_unknown(self):
+        self.assertEqual(
+            self.writer._format_sp_extra_parts(
+                play_style.sp, None, unofficial_difficulty.jiriki_a, "個人差A+"
+            ),
+            [
+                ("(地力A", (158, 231, 255)),
+                ("/", (235, 245, 255)),
+                ("個人差A+)", (255, 134, 180)),
+            ],
+        )
+        self.assertEqual(
+            self.writer._format_sp_extra_parts(play_style.sp, None, None, "地力B"),
+            [
+                ("(?", (158, 231, 255)),
+                ("/", (235, 245, 255)),
+                ("地力B)", (255, 134, 180)),
+            ],
+        )
+        self.assertEqual(
+            self.writer._format_sp_extra_parts(play_style.sp, None, None, None), []
+        )
+        dp = OneSongInfo(
+            "Alpha", play_style.dp, difficulty.another, 12, dp_unofficial="12.4"
+        )
+        self.assertEqual(
+            self.writer._format_sp_extra_parts(play_style.dp, dp, "地力A", "地力B"), []
+        )
+        self.assertEqual(
+            self.writer._format_extra_level_text(play_style.dp, dp, None, None),
+            "(12.4)",
+        )
+
+    def test_sp_result_statistics_image_draws_level_11_and_12_in_color(self):
+        cases = (
+            (11, True, {}, ((182, 255, 112), (255, 176, 96))),
+            (11, False, {}, ()),
+            (12, False, {"sp12_clear": "地力A", "sp12_hard": "個人差A+"},
+             ((158, 231, 255), (255, 134, 180))),
+        )
+        for level, enable_sp11, extra, expected in cases:
+            with self.subTest(level=level, enable_sp11=enable_sp11):
+                song = OneSongInfo(
+                    "Alpha", play_style.sp, difficulty.another, level,
+                    sp11_clear="地力A", sp11_hard="個人差A+",
+                )
+                image = self.writer.write_statistics(
+                    Image.new("RGB", (1920, 1080), (0, 0, 0)),
+                    title="Alpha", level=level, play_style=play_style.sp,
+                    difficulty=difficulty.another, ex_score=1100, bp=4,
+                    max_notes=700, lamp=clear_lamp.hard, songinfo=song,
+                    enable_sp11_difficulty_display=enable_sp11, **extra,
+                )
+                colors = set(image.get_flattened_data())
+                for color in expected:
+                    self.assertIn(color, colors)
+                for color in ((158, 231, 255), (255, 134, 180),
+                              (182, 255, 112), (255, 176, 96)):
+                    if color not in expected:
+                        self.assertNotIn(color, colors)
 
 
 if __name__ == "__main__":
