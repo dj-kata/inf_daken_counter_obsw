@@ -266,6 +266,15 @@ body {
 子HTML・JavaScript・CSS・フォントを参照するビューもあるので、HTML単体ではなくフォルダ構成を保ちます。
 `random_lane.html` も `lane_option.js`・`lane_option.css` を使うため、一緒にコピーしてください。
 
+### 作者の配信で使ったカスタマイズ例 {#creator-layout-examples}
+
+- [配信での表示例（YouTube・第335回）](https://www.youtube.com/watch?v=lrTXYUwApGM)
+- [配信で使ったHTML一式（GitHub Gist）](https://gist.github.com/dj-kata/32d44e0fb8c6329bf0fae833ff3bf67c)
+- [23:56に光る時計のサンプル（GitHub Gist）](https://gist.github.com/dj-kata/9dc81e093bb50c662b7bd8dedce11c06)
+
+HTML一式は旧版の配信で使った例です。現行版へそのまま入れ替えるのではなく、見た目の参考にしてください。
+使い始めるときは、現行版に同梱されている `template` を使います。
+
 ## 別PCのOBSに表示する {#remote-pc}
 
 配信用PCとゲーム用PCを分ける構成にも対応しています。打鍵カウンタをINFINITAS用PCで動かし、配信側PCのOBSに表示できます。
