@@ -70,6 +70,8 @@ OBS 28以降を使い、[OBSとの接続](obs-control.md#obs-connection)を設�
 
 ## 次に使いたい機能を設定する
 
+- [データと通信・セキュリティ](security.md)：保存するデータ、外部サービスへの通信、LAN公開の注意点
+
 - 配信に情報を表示する：[OBS向けHTMLビュー](obs-views.md)
 - スマホからスコアを見る：[HTTPサーバ（スマホ連携）](mobile.md)
 - リザルトを保存する：[画像保存](image-save.md)
