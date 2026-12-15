@@ -51,6 +51,7 @@ class Config:
         self.overlay_missing_chart = True
         self.overlay_chart_difficulty = True
         self.overlay_daily_stats = True
+        self.overlay_daily_stats_clock = False
         self.overlay_daily_stats_position = "top_left"
         self.overlay_daily_stats_period = "always"
         self.overlay_show_lane_numbers = False
@@ -161,6 +162,7 @@ class Config:
                     self.overlay_missing_chart = config_data.get("overlay_missing_chart", True)
                     self.overlay_chart_difficulty = config_data.get("overlay_chart_difficulty", True)
                     self.overlay_daily_stats = config_data.get("overlay_daily_stats", True)
+                    self.overlay_daily_stats_clock = config_data.get("overlay_daily_stats_clock", False)
                     position = config_data.get("overlay_daily_stats_position", "top_left")
                     self.overlay_daily_stats_position = (
                         position if position in ("top_left", "top_right", "bottom_left", "bottom_right")
@@ -311,6 +313,7 @@ class Config:
             "overlay_missing_chart": self.overlay_missing_chart,
             "overlay_chart_difficulty": self.overlay_chart_difficulty,
             "overlay_daily_stats": self.overlay_daily_stats,
+            "overlay_daily_stats_clock": self.overlay_daily_stats_clock,
             "overlay_daily_stats_position": self.overlay_daily_stats_position,
             "overlay_daily_stats_period": self.overlay_daily_stats_period,
             "overlay_show_lane_numbers": self.overlay_show_lane_numbers,
