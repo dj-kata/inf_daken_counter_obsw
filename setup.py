@@ -154,6 +154,9 @@ build_exe_options = {
     
     # 除外するパッケージ（サイズ削減のため）
     "excludes": [
+        # infnotebook/define.py is copied as a file, not a ZIP module.
+        # Keep the unrelated top-level name out of library.zip.
+        "define",
         # 認証情報の平文版は除外（暗号化版を使用）
         "src.credentials",
         "credentials",
