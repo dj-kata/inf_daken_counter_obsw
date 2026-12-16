@@ -535,6 +535,7 @@ dependencies = [
     { name = "pillow" },
     { name = "pyside6" },
     { name = "spoutgl", marker = "sys_platform == 'win32'" },
+    { name = "stream-helper-core" },
     { name = "websockets" },
 ]
 
@@ -552,6 +553,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=12.1.0" },
     { name = "pyside6", specifier = ">=6.10.2" },
     { name = "spoutgl", marker = "sys_platform == 'win32'", specifier = ">=0.1.1" },
+    { name = "stream-helper-core", url = "https://github.com/dj-kata/stream_helper_core/archive/7b51e025b8bfe5289fdf0d3636bfbc45588fd679333164999df6f69abc77cc18.tar.gz" },
     { name = "websockets", specifier = ">=16.0" },
 ]
 
@@ -3780,6 +3782,12 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/d5/89/b2e54e07ca7973b2d27ebce2e2343d54e0bd34b9b1ef9963fc73e95d2bda/spoutgl-0.1.1-cp313-cp313-win32.whl", hash = "sha256:a99323be6df9d0b7c245a783409b1ccec64bac99cc5b26752f3174dd1fabe7d0", size = 285592, upload-time = "2025-03-22T03:46:13.483Z" },
     { url = "https://files.pythonhosted.org/packages/80/22/0ad70c6843a04d49a8dafff0ab1fb69e43f581c6179a9987d9bfc62d91a0/spoutgl-0.1.1-cp313-cp313-win_amd64.whl", hash = "sha256:29ae2e4316c31872b6f05421581ce8a61241e7d01e1363103515e1661ad24857", size = 333859, upload-time = "2025-03-22T03:46:14.904Z" },
 ]
+
+[[package]]
+name = "stream-helper-core"
+version = "0.1.0"
+source = { url = "https://github.com/dj-kata/stream_helper_core/archive/7b51e025b8bfe5289fdf0d3636bfbc45588fd679333164999df6f69abc77cc18.tar.gz" }
+sdist = { hash = "sha256:50f2593c8e872d237bf2a954b08cf9c6506f4568fe2e1aa4955b7781cd684d15" }
 
 [[package]]
 name = "striprtf"

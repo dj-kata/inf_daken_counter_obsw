@@ -134,6 +134,7 @@ build_exe_options = {
         "src.random_lane_templates",
         "src.spout_capture",
         "src.mobile_http_server",
+        "stream_helper_core.loopback_http",
         "src.game_overlay",
         "src.webengine_runtime",
         # ctypes関連（Windows APIアクセスに必要）

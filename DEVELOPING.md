@@ -27,6 +27,12 @@ make
 ZIPが不要な場合は `make sync` でビルド・準備・同期だけを実行できます。
 従来の `make` はZIP作成のみです。
 
+OBSカタログ用のローカルHTTPサーバーは `stream_helper_core` を利用します。
+依存先は `pyproject.toml` と `uv.lock` でGitHubのコミット固定ソースアーカイブを指定しています。
+coreはSHA-256形式のGitリポジトリなので、uvのGit依存ではなくアーカイブURLを使います。
+Windowsの開発・ビルド環境にもその依存をインストールしてから起動してください。
+ゲーム固有の配信ファイルの制限とポート管理は打鍵カウンタ側に残しています。
+
 ## inf-notebookのリソース更新
 
 アプリの起動時と同じ認証情報を使い、Windows版Pythonで次を実行すると、GUIを起動せずに `infnotebook/resources` を更新できます。

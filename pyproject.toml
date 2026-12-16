@@ -17,5 +17,6 @@ dependencies = [
     "pillow>=12.1.0",
     "pyside6>=6.10.2",
     "spoutgl>=0.1.1; sys_platform == 'win32'",
+    "stream-helper-core @ https://github.com/dj-kata/stream_helper_core/archive/7b51e025b8bfe5289fdf0d3636bfbc45588fd679333164999df6f69abc77cc18.tar.gz",
     "websockets>=16.0",
 ]
