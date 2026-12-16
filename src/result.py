@@ -14,7 +14,9 @@ from urllib.request import Request, urlopen
 
 logger = get_logger(__name__)
 
-sys.path.append('infnotebook')
+from src.infnotebook_path import prefer_infnotebook
+
+prefer_infnotebook()
 from result import ResultOptions
 try:
     from bpim2 import bpim2_getchartbpi, bpim2_savecache

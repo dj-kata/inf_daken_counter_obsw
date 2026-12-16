@@ -76,7 +76,9 @@ from src.otoge_input_viewer_client import OtogeInputViewerClient
 from src.single_instance import SingleInstanceLock
 from src.theme import apply_application_theme, semantic_text_color
 
-sys.path.append('infnotebook')
+from src.infnotebook_path import prefer_infnotebook
+
+prefer_infnotebook()
 from define import define
 # from src.resources import resource, check_latest
 from resources import resource, download_latestresource

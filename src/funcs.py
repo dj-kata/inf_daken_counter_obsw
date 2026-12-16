@@ -11,7 +11,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from PIL.Image import Image as PILImage
 
-sys.path.append("infnotebook")
+from src.infnotebook_path import prefer_infnotebook
+
+prefer_infnotebook()
 from src.logger import get_logger
 
 logger = get_logger(__name__)

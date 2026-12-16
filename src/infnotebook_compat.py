@@ -6,7 +6,9 @@ import sys
 import numpy as np
 from PIL import Image
 
-sys.path.append('infnotebook')
+from src.infnotebook_path import prefer_infnotebook
+
+prefer_infnotebook()
 
 try:
     from capture import Screen

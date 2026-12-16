@@ -15,7 +15,9 @@ logger = get_logger(__name__)
 import sys
 from src.credentials_loader import load_service_account_info
 service_account_info = load_service_account_info()
-sys.path.append('infnotebook')
+from src.infnotebook_path import prefer_infnotebook
+
+prefer_infnotebook()
 from define import define
 from result import Result
 
