@@ -16,12 +16,6 @@ logger = get_logger(__name__)
 
 from src.infnotebook_compat import Screenshot, open_screenimage
 
-try:
-    from obsws_python import ReqClient
-except ImportError:
-    ReqClient = None
-    print("Warning: obsws_python not installed. Install with: pip install obsws-python")
-
 # imagehashライブラリのimport（オプション）
 try:
     import imagehash
@@ -891,42 +885,23 @@ class OBSControlWindow:
                         self.obs_manager.change_scene(target_scene)
                         print(f"シーンを切り替え: {target_scene}")
                 
-                elif action == "show_source":
+                elif action in ("show_source", "hide_source"):
                     scene_name = setting.get("scene_name")
                     source_name = setting.get("source_name")
                     if scene_name and source_name:
-                        self.obs_manager.send_command("set_scene_item_enabled", 
-                                                    scene_name=scene_name, 
-                                                    scene_item_id=self._get_scene_item_id(scene_name, source_name),
-                                                    scene_item_enabled=True)
-                        print(f"ソースを表示: {scene_name}/{source_name}")
-                
-                elif action == "hide_source":
-                    scene_name = setting.get("scene_name")
-                    source_name = setting.get("source_name")
-                    if scene_name and source_name:
-                        self.obs_manager.send_command("set_scene_item_enabled",
-                                                    scene_name=scene_name,
-                                                    scene_item_id=self._get_scene_item_id(scene_name, source_name),
-                                                    scene_item_enabled=False)
-                        print(f"ソースを非表示: {scene_name}/{source_name}")
-                        
+                        item = self.obs_manager.search_itemid(scene_name, source_name)
+                        if item is not None:
+                            group_or_scene, item_id = item
+                            if item_id is not None:
+                                if action == "show_source":
+                                    self.obs_manager.enable_source(group_or_scene, item_id)
+                                else:
+                                    self.obs_manager.disable_source(group_or_scene, item_id)
+
             except Exception as e:
                 logger.error(traceback.format_exc())
                 print(f"制御実行エラー (trigger: {trigger}, setting: {setting}): {e}")
-    
-    def _get_scene_item_id(self, scene_name: str, source_name: str) -> int:
-        """シーンアイテムIDを取得"""
-        try:
-            result = self.obs_manager.send_command("get_scene_item_id", 
-                                                 scene_name=scene_name, 
-                                                 source_name=source_name)
-            return result.scene_item_id if result else 0
-        except Exception as e:
-            logger.error(traceback.format_exc())
-            print(f"シーンアイテムID取得エラー: {e}")
-            return 0
-    
+
     def on_save(self):
         self.config.save_config()
         self.on_close()

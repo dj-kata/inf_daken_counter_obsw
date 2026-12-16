@@ -1,275 +1,149 @@
-"""
-WebSocketサーバー - リアルタイムデータ配信用
-"""
+"""打鍵カウンタのWebSocketメッセージと最新状態を管理する。"""
+
 import asyncio
-import websockets
+from concurrent.futures import Future
 import json
 import xml.etree.ElementTree as ET
-from typing import Set
-import logging
-import warnings
 
-# asyncio関連の警告を抑制
-warnings.filterwarnings('ignore', category=RuntimeWarning, message='coroutine.*was never awaited')
-warnings.filterwarnings('ignore', category=RuntimeWarning, message='Enable tracemalloc.*')
+from stream_helper_core.websocket import WebSocketPeer, WebSocketServer
 
-# ロガーの設定（src.loggerがない場合のフォールバック）
-try:
-    from src.logger import get_logger
-    logger = get_logger(__name__)
-except ImportError:
-    logging.basicConfig(
-        level=logging.INFO,
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-    )
-    logger = logging.getLogger(__name__)
+from src.logger import get_logger
+
+logger = get_logger(__name__)
+
+_TOPICS = (
+    "random_lane", "graph", "option", "today_updates", "history_cursong", "today_stats",
+)
 
 
 class DataWebSocketServer:
-    """リアルタイムデータ配信用WebSocketサーバー"""
-    
+    """各ブラウザソース向けの情報を、既存の非同期ループで配信する。"""
+
     def __init__(self, port: int = 8765):
         self.port = port
-        self.clients: Set[websockets.WebSocketServerProtocol] = set()
-        self.server = None
         self.loop = None
-        
-        # 各HTMLページ用の最新データ
+        self.random_lane_data = None
         self.graph_data = None
         self.option_data = None
         self.today_updates_data = None
         self.history_cursong_data = None
         self.today_stats_data = None
-        self.random_lane_data = None
-        
-    async def register_client(self, websocket):
-        """クライアントを登録し、最新データを送信"""
-        self.clients.add(websocket)
-        logger.info(f"クライアント接続: {websocket.remote_address}, 総接続数: {len(self.clients)}")
+        # 従来どおりLANとローカルファイルのブラウザソースも受け付ける。
+        self._transport = WebSocketServer(
+            port, host="0.0.0.0", origins=None,
+            on_connect=self.send_latest_data, on_message=self._on_message,
+        )
 
-        await self.send_latest_data(websocket)
+    @property
+    def bound_port(self):
+        return self._transport.bound_port
 
-    async def send_latest_data(self, websocket):
-        """指定クライアントへ最新データをまとめて送信"""
-        if self.random_lane_data is not None:
-            await websocket.send(json.dumps({
-                'type': 'random_lane',
-                'data': self.random_lane_data
-            }))
-        if self.graph_data:
-            await websocket.send(json.dumps({
-                'type': 'graph',
-                'data': self.graph_data
-            }))
-        if self.option_data:
-            await websocket.send(json.dumps({
-                'type': 'option',
-                'data': self.option_data
-            }))
-        if self.today_updates_data:
-            await websocket.send(json.dumps({
-                'type': 'today_updates',
-                'data': self.today_updates_data
-            }))
-        if self.history_cursong_data:
-            await websocket.send(json.dumps({
-                'type': 'history_cursong',
-                'data': self.history_cursong_data
-            }))
-        if self.today_stats_data:
-            await websocket.send(json.dumps({
-                'type': 'today_stats',
-                'data': self.today_stats_data
-            }))
-    
-    async def unregister_client(self, websocket):
-        """クライアントを登録解除"""
-        self.clients.discard(websocket)
+    async def send_latest_data(self, peer: WebSocketPeer):
+        """ブラウザに既存と同じ順序・形式で初期状態を渡す。"""
+        for topic in _TOPICS:
+            data = getattr(self, f"{topic}_data")
+            if data or (topic == "random_lane" and data is not None):
+                await peer.send_json({"type": topic, "data": data})
+
+    async def _on_message(self, peer: WebSocketPeer, message: str | bytes):
         try:
-            logger.info(f"クライアント切断: {websocket.remote_address}, 総接続数: {len(self.clients)}")
-        except Exception:
-            logger.info(f"クライアント切断, 総接続数: {len(self.clients)}")
-    
-    async def handler(self, websocket):
-        """WebSocket接続ハンドラ（websockets v11以降対応）"""
-        try:
-            await self.register_client(websocket)
-            async for message in websocket:
-                try:
-                    data = json.loads(message)
-                except Exception:
-                    continue
-                if data.get('type') == 'request_snapshot':
-                    await self.send_latest_data(websocket)
-        except websockets.exceptions.ConnectionClosed:
-            pass
-        except asyncio.CancelledError:
-            # サーバー停止時のキャンセルを静かに処理
-            pass
-        except Exception as e:
-            logger.error(f"ハンドラーエラー: {e}")
-        finally:
-            await self.unregister_client(websocket)
-    
+            data = json.loads(message)
+        except (ValueError, UnicodeError):
+            return
+        if isinstance(data, dict) and data.get("type") == "request_snapshot":
+            await self.send_latest_data(peer)
+
+    async def _broadcast(self, topic: str, data: dict):
+        setattr(self, f"{topic}_data", data)
+        await self._transport.broadcast_json({"type": topic, "data": data})
+
     async def broadcast_graph_data(self, data: dict):
-        """グラフデータをブロードキャスト"""
-        self.graph_data = data
-        if self.clients:
-            message = json.dumps({
-                'type': 'graph',
-                'data': data
-            })
-            await asyncio.gather(
-                *[client.send(message) for client in self.clients],
-                return_exceptions=True
-            )
-    
+        await self._broadcast("graph", data)
+
     async def broadcast_option_data(self, data: dict):
-        """オプションデータをブロードキャスト"""
-        self.option_data = data
-        if self.clients:
-            message = json.dumps({
-                'type': 'option',
-                'data': data
-            })
-            await asyncio.gather(
-                *[client.send(message) for client in self.clients],
-                return_exceptions=True
-            )
-    
+        await self._broadcast("option", data)
+
     async def broadcast_today_updates_data(self, data: dict):
-        """本日の更新データをブロードキャスト"""
-        self.today_updates_data = data
-        if self.clients:
-            message = json.dumps({
-                'type': 'today_updates',
-                'data': data
-            })
-            await asyncio.gather(
-                *[client.send(message) for client in self.clients],
-                return_exceptions=True
-            )
-    
+        await self._broadcast("today_updates", data)
+
     async def broadcast_history_cursong_data(self, data: dict):
-        """履歴データをブロードキャスト"""
-        self.history_cursong_data = data
-        if self.clients:
-            message = json.dumps({
-                'type': 'history_cursong',
-                'data': data
-            })
-            await asyncio.gather(
-                *[client.send(message) for client in self.clients],
-                return_exceptions=True
-            )
+        await self._broadcast("history_cursong", data)
 
     async def broadcast_today_stats_data(self, data: dict):
-        """統計データをブロードキャスト"""
-        self.today_stats_data = data
-        if self.clients:
-            message = json.dumps({
-                'type': 'today_stats',
-                'data': data
-            })
-            await asyncio.gather(
-                *[client.send(message) for client in self.clients],
-                return_exceptions=True
-            )
-    
-    def start(self, loop=None):
-        """サーバーを開始（非同期）"""
-        if loop is None:
-            loop = asyncio.get_event_loop()
-        self.loop = loop
-        
-        async def start_server():
-            self.server = await websockets.serve(
-                self.handler,
-                "0.0.0.0",
-                self.port
-            )
-            logger.info(f"WebSocketサーバー起動: 0.0.0.0:{self.port}")
-        
-        asyncio.run_coroutine_threadsafe(start_server(), loop)
-    
-    def stop(self):
-        """サーバーを停止（すべての接続を閉じてから）"""
-        if self.server and self.loop:
-            async def stop_server():
-                # すべてのクライアント接続を閉じる
-                if self.clients:
-                    close_tasks = [ws.close() for ws in self.clients.copy()]
-                    await asyncio.gather(*close_tasks, return_exceptions=True)
-                    logger.info(f"{len(self.clients)}個の接続を閉じました")
-                
-                # サーバーを停止
-                self.server.close()
-                await self.server.wait_closed()
-                logger.info("WebSocketサーバー停止完了")
-            
-            # 停止処理を実行して完了を待つ
-            future = asyncio.run_coroutine_threadsafe(stop_server(), self.loop)
-            try:
-                future.result(timeout=5.0)  # 最大5秒待つ
-            except Exception as e:
-                logger.error(f"サーバー停止エラー: {e}")
-    
-    def update_graph_data(self, data: dict):
-        """グラフデータを更新（同期メソッド）"""
-        if self.loop:
-            asyncio.run_coroutine_threadsafe(
-                self.broadcast_graph_data(data),
-                self.loop
-            )
+        await self._broadcast("today_stats", data)
 
     async def broadcast_random_lane_data(self, data: dict):
-        """最新の配置認識状態を保持し、接続中のブラウザへ配信する。"""
-        self.random_lane_data = data
-        if self.clients:
-            message = json.dumps({'type': 'random_lane', 'data': data})
-            await asyncio.gather(
-                *[client.send(message) for client in self.clients],
-                return_exceptions=True
-            )
+        await self._broadcast("random_lane", data)
 
-    def update_random_lane_data(self, data: dict):
-        """Spout受信スレッドから配信ループへ状態を渡す。"""
-        if self.loop:
-            asyncio.run_coroutine_threadsafe(
-                self.broadcast_random_lane_data(data), self.loop
-            )
-    
+    def _submit(self, fn, *args):
+        loop = self.loop
+        if loop is None or loop.is_closed():
+            return None
+        coroutine = fn(*args)
+        try:
+            return asyncio.run_coroutine_threadsafe(coroutine, loop)
+        except RuntimeError:
+            coroutine.close()
+            return None
+
+    @staticmethod
+    def _log_error(future: Future):
+        if not future.cancelled() and (error := future.exception()) is not None:
+            logger.error("WebSocket処理エラー: %s", error)
+
+    async def _start(self):
+        await self._transport.start()
+        logger.info("WebSocketサーバー起動: 0.0.0.0:%s", self.bound_port)
+
+    def start(self, loop=None):
+        self.loop = loop if loop is not None else asyncio.get_event_loop()
+        future = self._submit(self._start)
+        if future is not None:
+            future.add_done_callback(self._log_error)
+        return future
+
+    def stop(self):
+        loop = self.loop
+        future = self._submit(self._transport.stop)
+        self.loop = None
+        if future is None:
+            return None
+        future.add_done_callback(self._log_error)
+        try:
+            currently_running = asyncio.get_running_loop()
+        except RuntimeError:
+            currently_running = None
+        if currently_running is not loop:
+            try:
+                future.result(timeout=5.0)
+            except TimeoutError:
+                logger.error("WebSocketサーバーの停止を待っています")
+            except Exception:
+                pass  # _log_error で記録済み。
+        return future
+
+    def _update(self, method, data: dict):
+        future = self._submit(method, data)
+        if future is not None:
+            future.add_done_callback(self._log_error)
+
+    def update_graph_data(self, data: dict):
+        self._update(self.broadcast_graph_data, data)
+
     def update_option_data(self, data: dict):
-        """グラフデータを更新（同期メソッド）"""
-        if self.loop:
-            asyncio.run_coroutine_threadsafe(
-                self.broadcast_option_data(data),
-                self.loop
-            )
-    
+        self._update(self.broadcast_option_data, data)
+
     def update_today_updates_data(self, data: dict):
-        """本日の更新データを更新（同期メソッド）"""
-        if self.loop:
-            asyncio.run_coroutine_threadsafe(
-                self.broadcast_today_updates_data(data),
-                self.loop
-            )
-    
+        self._update(self.broadcast_today_updates_data, data)
+
     def update_history_cursong_data(self, data: dict):
-        """履歴データを更新（同期メソッド）"""
-        if self.loop:
-            asyncio.run_coroutine_threadsafe(
-                self.broadcast_history_cursong_data(data),
-                self.loop
-            )
+        self._update(self.broadcast_history_cursong_data, data)
 
     def update_today_stats_data(self, data: dict):
-        """統計データを更新（同期メソッド）"""
-        if self.loop:
-            asyncio.run_coroutine_threadsafe(
-                self.broadcast_today_stats_data(data),
-                self.loop
-            )
+        self._update(self.broadcast_today_stats_data, data)
+
+    def update_random_lane_data(self, data: dict):
+        self._update(self.broadcast_random_lane_data, data)
 
 
 def xml_to_dict(element: ET.Element) -> dict:

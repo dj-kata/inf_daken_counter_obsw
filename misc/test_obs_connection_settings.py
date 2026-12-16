@@ -68,7 +68,7 @@ class OBSConnectionSettingsTests(unittest.TestCase):
         self.manager.is_connected = True
         self.manager.direct_capture = capture = Mock()
         with patch.object(self.manager, 'stop_monitor') as stop_monitor, \
-                patch.object(self.module, 'ReqClient') as request_client:
+                patch.object(self.module, 'OBSClient') as request_client:
             self.assertFalse(self.manager.connect())
         stop_monitor.assert_called_once()
         client.disconnect.assert_called_once()
@@ -83,7 +83,7 @@ class OBSConnectionSettingsTests(unittest.TestCase):
         self.config.capture_method = 'direct_window'
         self.config.obs_control_settings = []
         with patch.object(self.manager, 'stop_monitor') as stop_monitor, \
-                patch.object(self.module, 'ReqClient') as request_client:
+                patch.object(self.module, 'OBSClient') as request_client:
             self.assertFalse(self.manager.connect())
         stop_monitor.assert_called_once()
         request_client.assert_not_called()
@@ -93,7 +93,7 @@ class OBSConnectionSettingsTests(unittest.TestCase):
         self.config.obs_control_settings = []
         client = Mock()
         with patch.object(self.module, 'OBSWS_AVAILABLE', True), \
-                patch.object(self.module, 'ReqClient', return_value=client) as request_client, \
+                patch.object(self.module, 'OBSClient', return_value=client) as request_client, \
                 patch.object(self.manager, 'start_monitor') as start_monitor, \
                 patch.object(self.manager, '_apply_scene_collection') as apply_collection:
             self.assertTrue(self.manager.connect(force=True))
@@ -103,7 +103,7 @@ class OBSConnectionSettingsTests(unittest.TestCase):
             password=self.config.websocket_password,
             timeout=5,
         )
-        client.get_version.assert_called_once_with()
+        client.connect.assert_called_once_with()
         apply_collection.assert_called_once_with()
         start_monitor.assert_called_once_with()
         self.assertTrue(self.manager.is_connected)
@@ -112,9 +112,42 @@ class OBSConnectionSettingsTests(unittest.TestCase):
         self.config.capture_method = 'direct_window'
         self.config.obs_control_settings = []
         self.config.obs_websocket_enabled = False
-        with patch.object(self.module, 'ReqClient') as request_client:
+        with patch.object(self.module, 'OBSClient') as request_client:
             self.assertFalse(self.manager.connect(force=True))
         request_client.assert_not_called()
+
+    def test_shared_obs_commands_keep_app_scene_and_group_decisions(self):
+        self.manager.client = client = Mock()
+        self.manager.is_connected = True
+        client.list_scene_items.return_value = [
+            {"sourceName": "Group", "sceneItemId": 3, "isGroup": True},
+        ]
+        client.list_group_items.return_value = [
+            {"sourceName": "Label", "sceneItemId": 5},
+        ]
+        self.assertEqual(self.manager.search_itemid("Game", "Label"), ("Group", 5))
+        self.assertTrue(self.manager.change_scene("Game"))
+        self.assertTrue(self.manager.change_text("Label", "123"))
+        self.assertTrue(self.manager.enable_source("Group", 5))
+        self.assertTrue(self.manager.disable_source("Group", 5))
+        client.list_scene_items.assert_called_once_with("Game")
+        client.list_group_items.assert_called_once_with("Group")
+        client.set_scene.assert_called_once_with("Game")
+        client.set_text.assert_called_once_with("Label", "123")
+        self.assertEqual([call.args for call in client.set_scene_item_enabled.call_args_list],
+                         [("Group", 5), ("Group", 5)])
+        self.assertEqual([call.kwargs for call in client.set_scene_item_enabled.call_args_list],
+                         [{"enabled": True}, {"enabled": False}])
+
+    def test_screenshot_keeps_the_app_capture_size_policy(self):
+        self.manager.client = client = Mock()
+        self.manager.is_connected = True
+        self.assertTrue(self.manager.save_screenshot_dst("Game", "out.png"))
+        self.assertTrue(self.manager.save_screenshot_dst("Game", "raw.png", disable_wh=True))
+        self.assertEqual([call.args for call in client.save_source_screenshot.call_args_list], [
+            ("Game", "png", "out.png", 1920, 1080, 100),
+            ("Game", "png", "raw.png", None, None, 100),
+        ])
 
     def test_dialog_applies_connection_fields_before_reconnect(self):
         dialog = types.SimpleNamespace(

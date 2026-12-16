@@ -3,8 +3,10 @@ import threading
 import traceback
 import functools
 from html import escape
+from importlib.util import find_spec
 from typing import Callable, Optional, List, Dict, Any
 from PySide6.QtCore import QObject, Signal
+from stream_helper_core.obs import OBSClient, OBSUnavailableError
 
 import logging
 from src.config import Config
@@ -34,13 +36,7 @@ def _require_connection(func):
             return None
     return wrapper
 
-try:
-    from obsws_python import ReqClient
-    OBSWS_AVAILABLE = True
-except ImportError:
-    ReqClient = None
-    OBSWS_AVAILABLE = False
-    logger.warning("obsws_python not installed. Install with: pip install obsws-python")
+OBSWS_AVAILABLE = find_spec("obsws_python") is not None
 
 class OBSWebSocketManager(QObject):
     """
@@ -61,7 +57,7 @@ class OBSWebSocketManager(QObject):
         self.ui = None
         
         self.config: Optional[Config] = None
-        self.client: Optional[ReqClient] = None
+        self.client: Optional[OBSClient] = None
         self.is_connected = False
         
         # 再接続設定
@@ -152,6 +148,16 @@ class OBSWebSocketManager(QObject):
             return self.spout_capture.get_latest_frame() is not None
         return self.is_connected and self.is_monitor_source_configured()
     
+    def _connect_client(self) -> OBSClient:
+        client = OBSClient(
+            host=self.config.websocket_host,
+            port=self.config.websocket_port,
+            password=self.config.websocket_password,
+            timeout=5,
+        )
+        client.connect()
+        return client
+
     def connect(self, force: bool = False):
         """OBSに接続。force時は初回設定用に制御ルール未登録でも接続する。"""
         integration_enabled = bool(
@@ -195,16 +201,8 @@ class OBSWebSocketManager(QObject):
             # 新しい接続を確立
             logger.info(f"Connecting to OBS WebSocket: {self.config.websocket_host}:{self.config.websocket_port}")
             
-            self.client = ReqClient(
-                host=self.config.websocket_host,
-                port=self.config.websocket_port,
-                password=self.config.websocket_password,
-                timeout=5
-            )
-            
-            # 接続テスト
-            self.client.get_version()
-            
+            self.client = self._connect_client()
+
             self.is_connected = True
             self._emit_status(f"{self.ui.obs.status_connected} ({self.config.websocket_host}:{self.config.websocket_port})", True)
 
@@ -215,7 +213,10 @@ class OBSWebSocketManager(QObject):
             self.start_monitor()
 
             return True
-            
+
+        except OBSUnavailableError as error:
+            self._emit_status(f"OBS WebSocketの依存を読み込めません: {error}", False)
+            return False
         except Exception as e:
             self.is_connected = False
             if self.client:
@@ -241,8 +242,9 @@ class OBSWebSocketManager(QObject):
 
         if self.direct_capture and hasattr(self.direct_capture, "close"):
             self.direct_capture.close()
-        self.spout_capture.stop()
-        
+        if not self.spout_capture.stop():
+            return False
+
         # 接続を切断
         if self.client:
             try:
@@ -317,17 +319,19 @@ class OBSWebSocketManager(QObject):
                 
                 # 接続状態チェック
                 if self.is_connected and self.client:
+                    client = self.client
                     # 接続中の場合、pingして確認
                     try:
-                        self.client.get_version()
+                        client.get_version()
                         consecutive_failures = 0  # 成功したらカウンタリセット
                         
                     except Exception as e:
                         # 接続が切れた
                         logger.warning(f"OBS connection lost: {e}")
-                        self.is_connected = False
-                        self.client = None
-                        self._emit_status(self.ui.obs.status_lost, False)
+                        client.disconnect()
+                        if self.client is client:
+                            self.client = None
+                            self._emit_status(self.ui.obs.status_lost, False)
                         consecutive_failures += 1
                 
                 else:
@@ -346,20 +350,12 @@ class OBSWebSocketManager(QObject):
                         self._emit_status(f"{self.ui.obs.status_reconnecting} ({consecutive_failures + 1}回目)", False)
                         
                         try:
-                            self.client = ReqClient(
-                                host=self.config.websocket_host,
-                                port=self.config.websocket_port,
-                                password=self.config.websocket_password,
-                                timeout=5
-                            )
-                            
-                            # 接続テスト
-                            self.client.get_version()
-
+                            client = self._connect_client()
                             if self.stop_event.is_set():
-                                self.client = None
+                                client.disconnect()
                                 break
-                            
+                            self.client = client
+
                             # 成功
                             self.is_connected = True
                             self._emit_status(f"{self.ui.obs.status_reconnected} ({self.config.websocket_host}:{self.config.websocket_port})", True)
@@ -530,38 +526,19 @@ class OBSWebSocketManager(QObject):
         }
     
     @_require_connection
-    def send_command(self, command_name: str, **kwargs):
-        """
-        OBSにコマンドを送信（汎用メソッド）
-
-        Args:
-            command_name: 実行するコマンド名
-            **kwargs: コマンドのパラメータ
-
-        Returns:
-            コマンドの実行結果、またはエラー時はNone
-        """
-        method = getattr(self.client, command_name)
-        result = method(**kwargs)
-        logger.debug(f"OBS command executed: {command_name}")
-        return result
-    
-    @_require_connection
     def get_scene_list(self) -> List[Dict]:
         """シーン一覧を取得"""
-        res = self.client.get_scene_list()
-        return res.scenes
+        return self.client.list_scenes()
 
     @_require_connection
     def get_scene_collection_list(self) -> List[str]:
         """シーンコレクション一覧を取得"""
-        res = self.client.get_scene_collection_list()
-        return res.scene_collections
+        return self.client.list_scene_collections()
 
     @_require_connection
     def set_scene_collection(self, name: str) -> bool:
         """シーンコレクションを切り替え"""
-        self.client.set_current_scene_collection(name)
+        self.client.set_scene_collection(name)
         logger.info(f"シーンコレクションを切り替えました: {name}")
         return True
 
@@ -582,10 +559,10 @@ class OBSWebSocketManager(QObject):
     def get_source_list(self, scene: str) -> List[str]:
         """指定シーンのソース一覧を取得"""
         ret = []
-        allitem = self.client.get_scene_item_list(scene).scene_items
+        allitem = self.client.list_scene_items(scene)
         for x in allitem:
             if x['isGroup']:
-                grp = self.client.get_group_scene_item_list(x['sourceName']).scene_items
+                grp = self.client.list_group_items(x['sourceName'])
                 for y in grp:
                     ret.append(y['sourceName'])
             ret.append(x['sourceName'])
@@ -595,13 +572,13 @@ class OBSWebSocketManager(QObject):
     @_require_connection
     def change_scene(self, name: str):
         """シーンを変更"""
-        self.client.set_current_program_scene(name)
+        self.client.set_scene(name)
         return True
 
     @_require_connection
     def change_text(self, source: str, text: str):
         """テキストソースを変更"""
-        self.client.set_input_settings(source, {'text': text}, True)
+        self.client.set_text(source, text)
         return True
     
     def screenshot(self):
@@ -673,12 +650,12 @@ class OBSWebSocketManager(QObject):
     def search_itemid(self, scene: str, target: str) -> tuple[str, Optional[int]]:
         """ソースのIDを検索"""
         ret = scene, None
-        allitem = self.client.get_scene_item_list(scene).scene_items
+        allitem = self.client.list_scene_items(scene)
         for x in allitem:
             if x['sourceName'] == target:
                 ret = scene, x['sceneItemId']
             if x['isGroup']:
-                grp = self.client.get_group_scene_item_list(x['sourceName']).scene_items
+                grp = self.client.list_group_items(x['sourceName'])
                 for y in grp:
                     if y['sourceName'] == target:
                         ret = x['sourceName'], y['sceneItemId']

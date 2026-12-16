@@ -1,25 +1,34 @@
 version = 1
-revision = 2
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
-    "python_full_version >= '3.14' and platform_machine == 'ARM64' and sys_platform == 'win32'",
-    "python_full_version >= '3.13' and platform_machine != 'ARM64' and sys_platform == 'win32'",
+    "python_full_version >= '3.15' and platform_machine == 'ARM64' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and platform_machine == 'ARM64' and sys_platform == 'win32'",
+    "python_full_version >= '3.15' and platform_machine != 'ARM64' and sys_platform == 'win32'",
+    "python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine != 'ARM64' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and platform_machine == 'ARM64' and sys_platform == 'win32'",
     "python_full_version < '3.13' and platform_machine != 'ARM64' and sys_platform == 'win32'",
     "python_full_version < '3.13' and platform_machine == 'ARM64' and sys_platform == 'win32'",
-    "python_full_version >= '3.13' and platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "python_full_version >= '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux'",
     "python_full_version < '3.13' and platform_machine == 'x86_64' and sys_platform == 'linux'",
-    "python_full_version >= '3.13' and platform_machine == 'i686' and sys_platform == 'linux'",
+    "python_full_version >= '3.15' and platform_machine == 'i686' and sys_platform == 'linux'",
+    "python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'i686' and sys_platform == 'linux'",
     "python_full_version < '3.13' and platform_machine == 'i686' and sys_platform == 'linux'",
-    "python_full_version >= '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'",
+    "python_full_version >= '3.15' and platform_machine == 'aarch64' and sys_platform == 'linux'",
+    "python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'aarch64' and sys_platform == 'linux'",
     "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'",
-    "python_full_version >= '3.13' and platform_machine == 'armv7l' and sys_platform == 'linux'",
+    "python_full_version >= '3.15' and platform_machine == 'armv7l' and sys_platform == 'linux'",
+    "python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'armv7l' and sys_platform == 'linux'",
     "python_full_version < '3.13' and platform_machine == 'armv7l' and sys_platform == 'linux'",
-    "python_full_version >= '3.13' and platform_machine == 'ppc64le' and sys_platform == 'linux'",
+    "python_full_version >= '3.15' and platform_machine == 'ppc64le' and sys_platform == 'linux'",
+    "python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'ppc64le' and sys_platform == 'linux'",
     "python_full_version < '3.13' and platform_machine == 'ppc64le' and sys_platform == 'linux'",
-    "python_full_version >= '3.13' and platform_machine == 's390x' and sys_platform == 'linux'",
+    "python_full_version >= '3.15' and platform_machine == 's390x' and sys_platform == 'linux'",
+    "python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 's390x' and sys_platform == 'linux'",
     "python_full_version < '3.13' and platform_machine == 's390x' and sys_platform == 'linux'",
-    "(python_full_version >= '3.13' and platform_machine != 'aarch64' and platform_machine != 'armv7l' and platform_machine != 'i686' and platform_machine != 'ppc64le' and platform_machine != 's390x' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.13' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "(python_full_version >= '3.15' and platform_machine != 'aarch64' and platform_machine != 'armv7l' and platform_machine != 'i686' and platform_machine != 'ppc64le' and platform_machine != 's390x' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.15' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "(python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine != 'aarch64' and platform_machine != 'armv7l' and platform_machine != 'i686' and platform_machine != 'ppc64le' and platform_machine != 's390x' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.13' and python_full_version < '3.15' and sys_platform != 'linux' and sys_platform != 'win32')",
     "(python_full_version < '3.13' and platform_machine != 'aarch64' and platform_machine != 'armv7l' and platform_machine != 'i686' and platform_machine != 'ppc64le' and platform_machine != 's390x' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version < '3.13' and sys_platform != 'linux' and sys_platform != 'win32')",
 ]
 
@@ -262,7 +271,7 @@ dependencies = [
     { name = "freeze-core" },
     { name = "lief", marker = "sys_platform == 'win32'" },
     { name = "packaging" },
-    { name = "patchelf", marker = "(platform_machine == 'aarch64' or platform_machine == 'armv7l' or platform_machine == 'i686' or platform_machine == 'ppc64le' or platform_machine == 's390x' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
+    { name = "patchelf", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'armv7l' and sys_platform == 'linux') or (platform_machine == 'i686' and sys_platform == 'linux') or (platform_machine == 'ppc64le' and sys_platform == 'linux') or (platform_machine == 's390x' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
     { name = "python-msilib", marker = "python_full_version >= '3.13' and sys_platform == 'win32'" },
     { name = "setuptools" },
 ]
@@ -530,12 +539,10 @@ dependencies = [
     { name = "imagehash" },
     { name = "keyboard" },
     { name = "numpy" },
-    { name = "obsws-python" },
     { name = "opencv-python" },
     { name = "pillow" },
     { name = "pyside6" },
-    { name = "spoutgl", marker = "sys_platform == 'win32'" },
-    { name = "stream-helper-core" },
+    { name = "stream-helper-core", extra = ["obs", "spout", "websocket"] },
     { name = "websockets" },
 ]
 
@@ -548,12 +555,10 @@ requires-dist = [
     { name = "imagehash", specifier = ">=4.3.2" },
     { name = "keyboard", specifier = ">=0.13.5" },
     { name = "numpy", specifier = ">=2.4.1" },
-    { name = "obsws-python", specifier = ">=1.8.0" },
     { name = "opencv-python", specifier = ">=4.13.0.90" },
     { name = "pillow", specifier = ">=12.1.0" },
     { name = "pyside6", specifier = ">=6.10.2" },
-    { name = "spoutgl", marker = "sys_platform == 'win32'", specifier = ">=0.1.1" },
-    { name = "stream-helper-core", url = "https://github.com/dj-kata/stream_helper_core/archive/7b51e025b8bfe5289fdf0d3636bfbc45588fd679333164999df6f69abc77cc18.tar.gz" },
+    { name = "stream-helper-core", extras = ["websocket", "obs", "spout"], url = "https://github.com/dj-kata/stream_helper_core/archive/aebee48771d006cf4210b1dea79a2eada668fb885787560f9a921759d6635ab3.tar.gz" },
     { name = "websockets", specifier = ">=16.0" },
 ]
 
@@ -3777,17 +3782,38 @@ version = "0.1.1"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/9a/cb/2286d3aea56ea4ae2f45c523e67c2ef99d87dc08adc6ae9a83e0d49a2d36/spoutgl-0.1.1.tar.gz", hash = "sha256:89e5269b061a2be40dad87c39625c98b6f57660084f26d93647a328e7299c55c", size = 8497, upload-time = "2025-03-22T03:46:24.842Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/67/4e/18db64d579ca4a19b521d515a6f77cd92ead8b587999d6dcd837978d6b5a/spoutgl-0.1.1-cp312-cp312-win32.whl", hash = "sha256:bef71bef1ad79785c9429cc0a134ac0adb02b015c348f46c6ac2e7e59edc8e6e", size = 285481, upload-time = "2025-03-22T03:46:11.172Z" },
     { url = "https://files.pythonhosted.org/packages/ee/fa/f6ae088c481ea50f88a4cbab25169eeacb60b8b2434c98029ad5efa7d9a4/spoutgl-0.1.1-cp312-cp312-win_amd64.whl", hash = "sha256:e45b7102ab91ba8a1740c2e9b7ca8ff54796cf9354215e6be4050d1c683d1f1d", size = 333833, upload-time = "2025-03-22T03:46:12.226Z" },
-    { url = "https://files.pythonhosted.org/packages/d5/89/b2e54e07ca7973b2d27ebce2e2343d54e0bd34b9b1ef9963fc73e95d2bda/spoutgl-0.1.1-cp313-cp313-win32.whl", hash = "sha256:a99323be6df9d0b7c245a783409b1ccec64bac99cc5b26752f3174dd1fabe7d0", size = 285592, upload-time = "2025-03-22T03:46:13.483Z" },
     { url = "https://files.pythonhosted.org/packages/80/22/0ad70c6843a04d49a8dafff0ab1fb69e43f581c6179a9987d9bfc62d91a0/spoutgl-0.1.1-cp313-cp313-win_amd64.whl", hash = "sha256:29ae2e4316c31872b6f05421581ce8a61241e7d01e1363103515e1661ad24857", size = 333859, upload-time = "2025-03-22T03:46:14.904Z" },
 ]
 
 [[package]]
 name = "stream-helper-core"
-version = "0.1.0"
-source = { url = "https://github.com/dj-kata/stream_helper_core/archive/7b51e025b8bfe5289fdf0d3636bfbc45588fd679333164999df6f69abc77cc18.tar.gz" }
-sdist = { hash = "sha256:50f2593c8e872d237bf2a954b08cf9c6506f4568fe2e1aa4955b7781cd684d15" }
+version = "0.2.0"
+source = { url = "https://github.com/dj-kata/stream_helper_core/archive/aebee48771d006cf4210b1dea79a2eada668fb885787560f9a921759d6635ab3.tar.gz" }
+sdist = { hash = "sha256:bcfd6ff61403316eb07b40b574a7fdf5734777e5099ae5a845ae4dba718e8b43" }
+
+[package.optional-dependencies]
+obs = [
+    { name = "obsws-python" },
+]
+spout = [
+    { name = "numpy", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
+    { name = "pyside6", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
+    { name = "spoutgl", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
+]
+websocket = [
+    { name = "websockets" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'spout'", specifier = ">=1.26" },
+    { name = "obsws-python", marker = "extra == 'obs'", specifier = ">=1.8,<2" },
+    { name = "pyside6", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'spout'", specifier = ">=6.7" },
+    { name = "spoutgl", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'spout'", specifier = "==0.1.1" },
+    { name = "websockets", marker = "extra == 'websocket'", specifier = ">=15" },
+]
+provides-extras = ["websocket", "obs", "spout"]
 
 [[package]]
 name = "striprtf"

@@ -6,6 +6,7 @@ import sys
 from cx_Freeze import setup, Executable
 import os
 from pathlib import Path
+from importlib.resources import files
 
 # PySide6のパスを取得
 try:
@@ -67,6 +68,11 @@ if os.path.exists("template/mobile_score_viewer.html"):
 if os.path.exists('src/icon.ico'):
     include_files.append(('src/icon.ico', 'src/icon.ico'))
 
+# 共通Spoutコードのライセンスを配布物にも入れる。
+spout_licenses = files("stream_helper_core").joinpath("_licenses")
+for name in ("Apache-2.0.txt", "Spout-NOTICE.txt"):
+    include_files.append((str(spout_licenses.joinpath(name)), f"licenses/stream-helper-core/{name}"))
+
 # ビルドオプション
 build_exe_options = {
     # 含めるパッケージ
@@ -79,6 +85,7 @@ build_exe_options = {
         "PySide6.QtWebEngineWidgets",
         "obsws_python",  # OBS WebSocket連携に必要
         "websocket",     # obsws_pythonの依存関係（websocket-client）
+        "websockets",    # 配信サーバーと入力ビューアへの接続
         "http",
         "PIL",
         "numpy",
@@ -135,6 +142,9 @@ build_exe_options = {
         "src.spout_capture",
         "src.mobile_http_server",
         "stream_helper_core.loopback_http",
+        "stream_helper_core.websocket",
+        "stream_helper_core.obs",
+        "stream_helper_core.spout",
         "src.game_overlay",
         "src.webengine_runtime",
         # ctypes関連（Windows APIアクセスに必要）
