@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+import hashlib
 import os
+import re
 import sys
 import requests
 import shutil
@@ -51,6 +53,8 @@ class GitHubUpdater:
         self.last_release_notes = None
         self.last_release_url = None
         self.last_release_is_prerelease = False
+        self.last_release_is_newer = False
+        self.last_download_digest = None
         self.progress_frame = None
 
     def ico_path(self, relative_path):
@@ -127,6 +131,8 @@ class GitHubUpdater:
         Returns:
             tuple: (is_update_available, latest_version, download_url)
         """
+        self.last_release_is_newer = False
+        self.last_download_digest = None
         logger.debug(f"github_repo:{self.github_author}/{self.github_repo}")
         try:
             release = self.get_latest_release()
@@ -140,19 +146,29 @@ class GitHubUpdater:
                 release.get('html_url')
                 or f'https://github.com/{self.github_author}/{self.github_repo}/releases/tag/{latest_version}'
             )
-            download_url = f"https://github.com/{self.github_author}/{self.github_repo}/releases/download/{latest_version}/{self.zipfile_basename}.zip"
             logger.debug(f"latest_version:{latest_version}, current:{self.current_version}")
-            
-            # バージョン比較
-            if version.parse(latest_version.split('v.')[-1]) > version.parse(self.current_version.split('v.')[-1]):
-                return True, latest_version, download_url
-            else:
-                return False, latest_version, None
-                
+            self.last_release_is_newer = (
+                parsed_latest_version > version.parse(self.current_version.split('v.')[-1])
+            )
+            if self.last_release_is_newer:
+                for asset in release.get('assets') or []:
+                    if (asset.get('name') != f'{self.zipfile_basename}.zip'
+                            or asset.get('state') != 'uploaded'):
+                        continue
+                    url = asset.get('browser_download_url')
+                    digest = asset.get('digest')
+                    if (isinstance(url, str) and url.startswith('https://github.com/')
+                            and isinstance(digest, str)
+                            and re.fullmatch(r'sha256:[0-9a-fA-F]{64}', digest)):
+                        self.last_download_digest = digest.lower()
+                        return True, latest_version, url
+            return False, latest_version, None
+
         except Exception as e:
             self.last_release_notes = None
             self.last_release_url = None
             self.last_release_is_prerelease = False
+            self.last_release_is_newer = False
             print(f"アップデートチェックエラー: {e}")
             return False, None, None
     
@@ -204,9 +220,9 @@ class GitHubUpdater:
             return False
         return webbrowser.open(self.last_release_url)
 
-    def confirm_update(self, latest_version):
-        """リリース情報とノートを表示し、更新するか確認する。"""
-        self.root.title("アップデート確認")
+    def confirm_update(self, latest_version, *, can_update=True):
+        """リリースノートを表示し、配布ZIPがあるときだけ更新を案内する。"""
+        self.root.title("アップデート確認" if can_update else "リリース情報")
         self.center_window(680, 520)
         self.root.resizable(True, True)
 
@@ -216,9 +232,12 @@ class GitHubUpdater:
         frame.rowconfigure(4, weight=1)
 
         release_kind = 'プレリリース版' if self.last_release_is_prerelease else '正式版'
+        release_summary = f"新しい{release_kind}（{latest_version}）が利用可能です。"
+        if not can_update:
+            release_summary = f"新しい{release_kind}（{latest_version}）はまだアプリ内で更新できません。"
         ttk.Label(
             frame,
-            text=f"新しい{release_kind}（{latest_version}）が利用可能です。",
+            text=release_summary,
             font=("Arial", 12, "bold"),
         ).grid(row=0, column=0, sticky=tk.W, pady=(0, 4))
         ttk.Label(
@@ -274,14 +293,15 @@ class GitHubUpdater:
         decision = tk.StringVar(value='')
         button_frame = ttk.Frame(frame)
         button_frame.grid(row=5, column=0, sticky=tk.E, pady=(16, 0))
+        if can_update:
+            ttk.Button(
+                button_frame,
+                text="今すぐ更新",
+                command=lambda: decision.set('yes'),
+            ).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(
             button_frame,
-            text="今すぐ更新",
-            command=lambda: decision.set('yes'),
-        ).pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Button(
-            button_frame,
-            text="キャンセル",
+            text="キャンセル" if can_update else "閉じる",
             command=lambda: decision.set('no'),
         ).pack(side=tk.LEFT)
 
@@ -289,7 +309,7 @@ class GitHubUpdater:
         self.root.deiconify()
         self.root.lift()
         self.root.wait_variable(decision)
-        should_update = decision.get() == 'yes'
+        should_update = can_update and decision.get() == 'yes'
         frame.destroy()
 
         if should_update:
@@ -310,34 +330,29 @@ class GitHubUpdater:
         if self.root:
             self.root.update()
     
-    def download_file(self, url, filepath):
-        """
-        ファイルをダウンロード（進行状況表示付き）
-        
-        Args:
-            url (str): ダウンロードURL
-            filepath (Path): 保存先パス
-        """
+    def download_file(self, url, filepath, expected_digest):
+        """配布ZIPをダウンロードしながら、GitHubのSHA-256と照合する。"""
         self.update_status("最新版をダウンロード中...", 0)
-        
-        response = requests.get(url, stream=True, timeout=30)
-        response.raise_for_status()
-        
-        total_size = int(response.headers.get('content-length', 0))
-        block_size = 8192
-        downloaded_size = 0
-        
-        with open(filepath, 'wb') as f:
-            for chunk in response.iter_content(chunk_size=block_size):
-                if chunk:
-                    f.write(chunk)
-                    downloaded_size += len(chunk)
-                    
-                    if total_size > 0:
-                        progress = (downloaded_size / total_size) * 50  # 50%まで
-                        self.update_status(f"ダウンロード中... {downloaded_size // 1024}KB / {total_size // 1024}KB", 
-                                         progress)
-    
+        checksum = hashlib.sha256()
+        with requests.get(url, stream=True, timeout=30) as response:
+            response.raise_for_status()
+            total_size = int(response.headers.get('content-length', 0))
+            downloaded_size = 0
+            with open(filepath, 'wb') as f:
+                for chunk in response.iter_content(chunk_size=8192):
+                    if chunk:
+                        f.write(chunk)
+                        checksum.update(chunk)
+                        downloaded_size += len(chunk)
+                        if total_size > 0:
+                            progress = (downloaded_size / total_size) * 50  # 50%まで
+                            self.update_status(
+                                f"ダウンロード中... {downloaded_size // 1024}KB / {total_size // 1024}KB",
+                                progress,
+                            )
+        if f'sha256:{checksum.hexdigest()}' != expected_digest:
+            raise RuntimeError('更新用ZIPのSHA-256がGitHubの情報と一致しません。')
+
     def create_backup(self):
         """現在のファイルをバックアップ"""
         if self.backup_dir.exists():
@@ -430,10 +445,30 @@ exit /b 1
         """
         shutil.unpack_archive(zip_path, self.temp_dir)
 
-    def check_and_update(self):
+    def verify_release_version(self, latest_version):
+        """展開した配布物のバージョンが選んだリリースと一致することを確認する。"""
+        version_file = self.temp_dir / self.zipfile_basename / 'version.txt'
+        with version_file.open(encoding='utf-8-sig') as f:
+            packaged_version = f.readline().strip()
+        if version.parse(packaged_version.split('v.')[-1]) != version.parse(latest_version.split('v.')[-1]):
+            raise RuntimeError(
+                f'更新用ZIPのバージョン（{packaged_version}）がリリース（{latest_version}）と一致しません。'
+            )
+
+    def show_update_error(self, message):
+        """更新を中止しても、もとのアプリは終了しない。"""
+        try:
+            messagebox.showerror("エラー", message, parent=self.root)
+        finally:
+            self.cleanup()
+            if self.root:
+                self.root.destroy()
+                self.root = None
+
+    def check_and_update(self, *, show_notes_without_asset=False):
         """
         メインプログラムから呼び出す関数
-        アップデートが必要な場合のみGUIを表示して更新実行
+        配布ZIPがある場合は更新を案内し、手動確認ではリリースノートのみの表示も行う。
         
         Returns:
             bool: アップデートが実行された場合True
@@ -452,7 +487,8 @@ exit /b 1
                 
                 if result:
                     self.cleanup()
-                    
+                    expected_digest = self.last_download_digest
+
                     # 別スレッドで更新実行
                     def update_thread():
                         try:
@@ -462,8 +498,9 @@ exit /b 1
                             self.temp_dir.mkdir(exist_ok=True)
                             
                             logger.info('download')
-                            self.download_file(download_url, zip_path)
+                            self.download_file(download_url, zip_path, expected_digest)
                             self.extract_zip_file(zip_path)
+                            self.verify_release_version(latest_version)
                             self.create_restart_script()
                             self.update_status("更新準備完了。アプリを終了して更新します...", 100)
                             self.restart_program()
@@ -471,8 +508,7 @@ exit /b 1
                         except Exception as e:
                             logger.error(traceback.format_exc())
                             error_msg = f"更新エラー: {e}"
-                            self.root.after(0, lambda msg=error_msg: messagebox.showerror("エラー", msg))
-                            self.root.after(0, self.cancel_update)
+                            self.root.after(0, lambda msg=error_msg: self.show_update_error(msg))
                     
                     thread = threading.Thread(target=update_thread, daemon=True)
                     thread.start()
@@ -485,6 +521,11 @@ exit /b 1
                         self.root.destroy()
                         self.root = None
                     return False
+            elif show_notes_without_asset and self.last_release_is_newer:
+                self.create_gui()
+                self.confirm_update(latest_version, can_update=False)
+                self.root.destroy()
+                self.root = None
             else:
                 logger.info('no update')
             return False

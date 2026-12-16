@@ -1,39 +1,47 @@
-settings.json
-*.xml
+# Python environments and generated metadata
+.venv/
+.codex-venv/
+__pycache__/
+*.egg-info/
+
+# Build and documentation outputs
 *.spec
 *.zip
 inf_daken_counter/*
 build/*
 dist/*
-debug/*
-#*.png
-__pycache__/*
-tmp/*
-old/*
+site/
+qt.conf
+to_bin
+
+# Local inputs and credentials
+infnotebook/*
 src/credentials.py
 src/credentials_encryptor.py
 src/credentials_encrypted.py
-*/__pycache__/*
-infnotebook/*
-log/*
-out/*
+
+# App settings and runtime data
+settings.json
 config.json
 runtime_state.json
 random_lane.sqlite3
 template/random_lane_state.js
 template/random_lane_state.js.tmp
-pic/*
-qt.conf
-*.pkl
-hoge*
-inf_score.csv
 playlog.infdc
 daken_counter.db
 daken_counter.db-wal
 daken_counter.db-shm
 accounts/
+inf_score.csv
+*.pkl
+
+# Logs, exports and local scratch
+log/*
+out/*
+pic/*
 results/*
-site/
-.codex-venv/
-to_bin
-.venv/
+debug/*
+tmp/*
+old/*
+*.xml
+hoge*

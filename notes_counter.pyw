@@ -865,7 +865,7 @@ class MainWindow(MainWindowUI):
         """ヘルプメニューから更新を確認する。"""
         self.statusBar().showMessage(self.ui.message.checking_update)
         QApplication.processEvents()
-        updated = self.updater.check_and_update()
+        updated = self.updater.check_and_update(show_notes_without_asset=True)
         self.statusBar().clearMessage()
         if updated:
             QApplication.quit()
@@ -875,7 +875,7 @@ class MainWindow(MainWindowUI):
                 self.ui.message.warning_title,
                 self.ui.message.update_check_failed,
             )
-        elif not self.updater.last_update_available:
+        elif not self.updater.last_release_is_newer:
             QMessageBox.information(
                 self,
                 self.ui.message.info_title,
