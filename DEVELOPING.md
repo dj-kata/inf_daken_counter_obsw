@@ -27,6 +27,17 @@ make
 ZIPが不要な場合は `make sync` でビルド・準備・同期だけを実行できます。
 従来の `make` はZIP作成のみです。
 
+## inf-notebookのリソース更新
+
+アプリの起動時と同じ認証情報を使い、Windows版Pythonで次を実行すると、GUIを起動せずに `infnotebook/resources` を更新できます。
+
+```bash
+python misc/update_infnotebook_resources.py
+```
+
+各ファイルの「更新」「最新」「失敗」を表示し、失敗があれば終了コード1を返します。
+`songinfo.infdc` を再生成するには、更新後に `python misc/update_db.py` を実行します。
+
 ## 難易度表データの更新
 
 DB更新時、片手難易度表は通常ネットワーク取得せず `misc/katate_difficulty.csv` があればそれを使います。Google SheetsからCSVを手動ダウンロードして以下のどちらかで更新できます。

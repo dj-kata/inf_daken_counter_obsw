@@ -76,13 +76,7 @@ from src.otoge_input_viewer_client import OtogeInputViewerClient
 from src.single_instance import SingleInstanceLock
 from src.theme import apply_application_theme, semantic_text_color
 
-from src.infnotebook_path import prefer_infnotebook
-
-prefer_infnotebook()
-from define import define
-# from src.resources import resource, check_latest
-from resources import resource, download_latestresource
-from record import musicnamechanges_filename
+from src.infnotebook_resources import RESOURCE_FILES, download_latestresource
 
 try:
     with open('version.txt', 'r') as f:
@@ -2007,26 +2001,13 @@ class MainWindow(MainWindowUI):
             "bpi_sp.txt, bpi_dp.txtを出力しました。ファイルを開いてコピー&ペーストしてください。"
         )
 
-_RESOURCES = [
-    (define.screenrecognition_resourcename, resource.load_resource_screenrecognition),
-    (define.informations_resourcename, resource.load_resource_informations),
-    (define.details_resourcename,      resource.load_resource_details),
-    (define.resultothers_resourcename, resource.load_resource_resultothers),
-    (define.musictable_resourcename,   resource.load_resource_musictable),
-    (define.musicselect_resourcename,  resource.load_resource_musicselect),
-    (define.notesradar_resourcename,   resource.load_resource_notesradar),
-    (define.unofficialdifficulty_resourcename, resource.load_resource_unofficialdifficulty),
-    (define.deeper_resourcename,       resource.load_resource_deeper),
-]
-
 def check_resource():
     storage_acc = StorageAccessor()
     logger.debug('check_resource start')
-    for res_name, load_func in _RESOURCES:
-        if download_latestresource(storage_acc, f'{res_name}.res'):
-            logger.debug(f"check ok, {res_name}")
+    for filename, load_func in RESOURCE_FILES:
+        if download_latestresource(storage_acc, filename) and load_func:
+            logger.debug(f"check ok, {filename}")
             load_func()
-    download_latestresource(storage_acc, musicnamechanges_filename)
     logger.debug('end')
 
 def main(config=None, updater=None):
