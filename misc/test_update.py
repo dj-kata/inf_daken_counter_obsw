@@ -5,8 +5,12 @@ handoff can be tested on Linux. Windows batch execution needs a Windows test.
 """
 
 import ast
+from contextlib import nullcontext
+import hashlib
+from io import BytesIO
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -24,19 +28,30 @@ SOURCE = Path(__file__).resolve().parents[1] / 'src/update.py'
 tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
 updater_class = next(node for node in tree.body if isinstance(node, ast.ClassDef)
                      and node.name == 'GitHubUpdater')
-namespace = dict(os=os, sys=sys, Path=Path, shutil=shutil, subprocess=subprocess,
+namespace = dict(hashlib=hashlib, os=os, re=re, sys=sys, Path=Path, shutil=shutil, subprocess=subprocess,
                  logger=Mock(), traceback=SimpleNamespace(format_exc=Mock()),
                  messagebox=Mock(), threading=Mock(), requests=Mock(), version=version,
                  webbrowser=Mock())
 exec(compile(ast.Module(body=[updater_class], type_ignores=[]), str(SOURCE), 'exec'), namespace)
 GitHubUpdater = namespace['GitHubUpdater']
+ASSET_URL = 'https://github.com/dj-kata/inf_daken_counter_obsw/releases/download/v3.2.0/inf_daken_counter.zip'
+ASSET_DIGEST = 'sha256:' + 'a' * 64
+
+
+def release_asset(**overrides):
+    return {
+        'name': 'inf_daken_counter.zip',
+        'state': 'uploaded',
+        'browser_download_url': ASSET_URL,
+        'digest': ASSET_DIGEST,
+        **overrides,
+    }
 
 
 class UpdateTests(unittest.TestCase):
     def setUp(self):
         for dependency in ('requests', 'messagebox', 'threading', 'webbrowser'):
-            namespace[dependency].reset_mock()
-            namespace[dependency].side_effect = None
+            namespace[dependency].reset_mock(return_value=True, side_effect=True)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.base = Path(directory.name) / '日本語 & space! (100%)'
@@ -52,6 +67,7 @@ class UpdateTests(unittest.TestCase):
             target = self.base / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(b'old')
+        (self.source / 'version.txt').write_text('3.1.3\n', encoding='utf-8')
         self.updater.root = Mock()
 
     def script(self):
@@ -207,6 +223,14 @@ class UpdateTests(unittest.TestCase):
             'html_url': 'https://github.com/dj-kata/inf_daken_counter_obsw/releases/tag/v3.2.0',
             'prerelease': False,
             'draft': False,
+            'assets': [
+                release_asset(name='Source code'),
+                release_asset(name='inf_daken_counter.zip', state='starter'),
+                release_asset(
+                    browser_download_url='https://github.com/dj-kata/example-asset',
+                    digest='sha256:' + 'A' * 64,
+                ),
+            ],
         })
 
         available, latest, download_url = self.updater.check_for_updates()
@@ -219,11 +243,90 @@ class UpdateTests(unittest.TestCase):
             self.updater.last_release_url,
             'https://github.com/dj-kata/inf_daken_counter_obsw/releases/tag/v3.2.0',
         )
-        self.assertEqual(
-            download_url,
-            'https://github.com/dj-kata/inf_daken_counter_obsw/releases/'
-            'download/v3.2.0/inf_daken_counter.zip',
-        )
+        self.assertEqual(download_url, 'https://github.com/dj-kata/example-asset')
+        self.assertEqual(self.updater.last_download_digest, ASSET_DIGEST)
+
+    def test_new_release_without_valid_asset_keeps_notes_but_cannot_update(self):
+        self.updater.current_version = '3.1.2'
+        for assets in (
+            [],
+            [release_asset(name='Source code (zip)')],
+            [release_asset(state='starter')],
+            [release_asset(digest=None)],
+            [release_asset(digest='sha256:abc')],
+            [release_asset(browser_download_url=None)],
+            [release_asset(browser_download_url='http://github.com/test.zip')],
+        ):
+            with self.subTest(assets=assets):
+                self.updater.last_download_digest = ASSET_DIGEST
+                self.updater.get_latest_release = Mock(return_value={
+                    'tag_name': 'v3.2.0',
+                    'body': 'Preview the notes',
+                    'assets': assets,
+                })
+                self.assertEqual(self.updater.check_for_updates(), (False, 'v3.2.0', None))
+                self.assertTrue(self.updater.last_release_is_newer)
+                self.assertEqual(self.updater.last_release_notes, 'Preview the notes')
+                self.assertIsNone(self.updater.last_download_digest)
+
+    def test_notes_only_prerelease_does_not_offer_an_older_package(self):
+        self.updater.current_version = '3.1.2'
+        self.updater.include_prerelease_updates = True
+        response = Mock()
+        response.json.return_value = [
+            {'tag_name': '3.2.0', 'assets': [release_asset()]},
+            {'tag_name': '3.3.0-beta.1', 'prerelease': True, 'body': 'Preview', 'assets': []},
+        ]
+        namespace['requests'].get.return_value = response
+        self.assertEqual(self.updater.check_for_updates(), (False, '3.3.0-beta.1', None))
+        self.assertEqual(self.updater.last_release_notes, 'Preview')
+
+    def test_startup_does_not_show_unpublished_package_or_start_download(self):
+        self.updater.current_version = '3.1.2'
+        self.updater.get_latest_release = Mock(return_value={'tag_name': '3.2.0', 'assets': []})
+        self.updater.create_gui = Mock()
+        self.updater.download_file = Mock()
+        self.assertFalse(self.updater.check_and_update())
+        self.updater.create_gui.assert_not_called()
+        self.updater.download_file.assert_not_called()
+
+    def test_manual_entry_point_shows_notes_only_without_claiming_latest(self):
+        self.updater.current_version = '3.1.2'
+        self.updater.get_latest_release = Mock(return_value={
+            'tag_name': '3.2.0', 'body': 'New notes', 'assets': [],
+        })
+        self.updater.create_gui = Mock()
+        self.updater.confirm_update = Mock(return_value=False)
+        self.updater.download_file = Mock()
+        entry = SOURCE.parents[1] / 'notes_counter.pyw'
+        parsed = ast.parse(entry.read_text(encoding='utf-8'))
+        manual = next(n for n in ast.walk(parsed) if isinstance(n, ast.FunctionDef) and n.name == 'manual_update')
+        app = Mock()
+        messages = Mock()
+        entry_scope = {'QApplication': app, 'QMessageBox': messages}
+        exec(compile(ast.Module(body=[manual], type_ignores=[]), str(entry), 'exec'), entry_scope)
+        window = Mock()
+        window.updater = self.updater
+
+        entry_scope['manual_update'](window)
+
+        self.assertEqual(self.updater.last_release_notes, 'New notes')
+        self.updater.confirm_update.assert_called_once_with('3.2.0', can_update=False)
+        self.updater.download_file.assert_not_called()
+        messages.information.assert_not_called()
+        messages.warning.assert_not_called()
+        app.quit.assert_not_called()
+
+    def test_notes_only_dialog_has_close_but_no_update_button(self):
+        self.updater.last_release_notes = 'New notes'
+        self.updater.root.winfo_screenwidth.return_value = 1920
+        self.updater.root.winfo_screenheight.return_value = 1080
+        tk = Mock()
+        ttk = Mock()
+        with patch.dict(namespace, {'tk': tk, 'ttk': ttk}):
+            self.assertFalse(self.updater.confirm_update('3.2.0', can_update=False))
+        self.assertEqual([call.kwargs['text'] for call in ttk.Button.call_args_list], ['閉じる'])
+        tk.Text.return_value.insert.assert_called_once_with(tk.END, 'New notes')
 
     def test_release_page_opens_in_default_browser(self):
         self.updater.last_release_url = (
@@ -246,6 +349,7 @@ class UpdateTests(unittest.TestCase):
             'html_url': 'https://example.invalid/release',
             'prerelease': True,
             'draft': False,
+            'assets': [release_asset()],
         })
 
         available, latest, _download_url = self.updater.check_for_updates()
@@ -253,6 +357,60 @@ class UpdateTests(unittest.TestCase):
         self.assertTrue(available)
         self.assertEqual(latest, 'v3.3.0-beta.1')
         self.assertTrue(self.updater.last_release_is_prerelease)
+
+    def run_update_with_archive(self, packaged_version='3.1.3', bad_digest=False):
+        archive = BytesIO()
+        with ZipFile(archive, 'w') as zf:
+            zf.writestr('inf_daken_counter/notes_counter.exe', b'new')
+            zf.writestr('inf_daken_counter/version.txt', packaged_version + '\n')
+            zf.writestr('inf_daken_counter/lib/Qt6Core.dll', b'new')
+        data = archive.getvalue()
+        digest = ASSET_DIGEST if bad_digest else f'sha256:{hashlib.sha256(data).hexdigest()}'
+        response = Mock(headers={'content-length': str(len(data))})
+        response.iter_content.return_value = (data[:30], b'', data[30:])
+        namespace['requests'].get.return_value = nullcontext(response)
+        self.updater.current_version = '3.1.2'
+        self.updater.get_latest_release = Mock(return_value={
+            'tag_name': 'v3.1.3', 'assets': [release_asset(digest=digest)],
+        })
+        self.updater.create_gui = Mock()
+        self.updater.confirm_update = Mock(return_value=True)
+        self.updater.update_status = Mock()
+        namespace['threading'].Thread.side_effect = lambda target, **kw: SimpleNamespace(start=target)
+        with patch.object(sys, 'platform', 'win32'), \
+                patch.object(subprocess, 'CREATE_NEW_CONSOLE', 16, create=True), \
+                patch.object(subprocess, 'Popen') as launch:
+            result = self.updater.check_and_update()
+        return result, launch
+
+    def test_matching_digest_and_release_version_reach_handoff(self):
+        result, launch = self.run_update_with_archive()
+        self.assertTrue(result)
+        launch.assert_called_once()
+        self.assertTrue((self.base / 'restart_update.bat').exists())
+        self.assertEqual((self.base / 'lib' / 'Qt6Core.dll').read_bytes(), b'old')
+
+    def test_wrong_digest_prevents_extraction_and_keeps_running_app(self):
+        result, launch = self.run_update_with_archive(bad_digest=True)
+        self.assertFalse(result)
+        launch.assert_not_called()
+        self.assertFalse(self.source.exists())
+        self.assertFalse((self.base / 'restart_update.bat').exists())
+        root = self.updater.root
+
+        root.after.call_args.args[1]()
+
+        root.destroy.assert_called_once()
+        namespace['messagebox'].showerror.assert_called_once()
+        self.assertIn('SHA-256', namespace['messagebox'].showerror.call_args.args[1])
+        self.assertEqual((self.base / 'lib' / 'Qt6Core.dll').read_bytes(), b'old')
+
+    def test_wrong_packaged_version_prevents_handoff(self):
+        result, launch = self.run_update_with_archive(packaged_version='3.1.2')
+        self.assertFalse(result)
+        launch.assert_not_called()
+        self.assertFalse((self.base / 'restart_update.bat').exists())
+        self.assertEqual((self.base / 'version.txt').read_bytes(), b'old')
 
     def test_extraction_uses_base_directory_even_with_different_cwd(self):
         archive = self.base / 'update.zip'
