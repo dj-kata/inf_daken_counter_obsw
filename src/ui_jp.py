@@ -129,6 +129,7 @@ class UIText:
         items = '表示する項目'
         random_lane = 'ランダム配置（プレー画面）'
         song_history = '単曲ログ（リザルト画面）'
+        rival_images = 'ライバル画像（リザルト画面・「画像保存」で登録）'
         today_results = '本日のプレーログ（選曲画面）'
         missing_chart = '正規譜面未登録の警告（選曲画面）'
         chart_difficulty = '公式以外の難易度表示'
@@ -229,6 +230,26 @@ class UIText:
         
         other_group = 'その他'
         write_statistics = '統計情報を書き込む'
+
+    class rival_images:
+        title = 'リザルトのライバル画像'
+        register = '自分・ライバルの画像を登録…（設定済み {count} 人）'
+        save = '保存画像に重ねる（ライバル欄をカットする場合は対象外）'
+        broadcast = 'OBS用に画像をWebSocketで配信する'
+        hint = ('自分を含む名前を取り込み、各行に画像を設定してください。SP・DPの画像を追加できます。'
+                '同じ名前はまとめます。「現在のリザルトから追加」なら保存設定がモザイク・カットでも取り込めます。'
+                'ファイルにはモザイク・カットのない1920×1080のリザルトを使ってください。')
+        from_files = 'リザルト画像から追加（複数可）'
+        from_screen = '現在のリザルトから追加'
+        name = '名前'
+        image = '画像'
+        choose = '画像を選択…'
+        remove = '登録を削除'
+        unassigned = '未設定'
+        file_filter = '画像 (*.png *.jpg *.jpeg *.bmp *.webp)'
+        imported = '{count} 人を追加しました。読み取れなかった画像は {skipped} 枚です。'
+        no_panel = 'ライバル欄を読み取れません。ゲーム画面の取得とリザルトのRIVAL表示を確認してください。'
+        invalid_image = '画像を読み込めませんでした。別の画像を選択してください。'
 
     class difficulty_table:
         """難易度表タブ"""

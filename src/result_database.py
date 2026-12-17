@@ -22,6 +22,7 @@ import math
 import bz2, pickle
 import traceback
 import functools
+import base64
 import csv
 import json
 import urllib.parse
@@ -312,6 +313,14 @@ class ResultDatabase:
     def broadcast_random_lane_data(self, data: dict):
         """RANDOM配置の状態を既存のWebSocketサーバーへ渡す。"""
         return data
+
+    @_ws_broadcast("update_rival_images")
+    def broadcast_rival_images(self, placements):
+        """名前や元画像は送らず、表示用のPNGと座標だけを配信する。"""
+        return {'items': [
+            {'x': x, 'y': y, 'png': base64.b64encode(png).decode('ascii')}
+            for x, y, png in placements
+        ]}
 
     @_ws_broadcast("update_option_data")
     def broadcast_option_data(self, option: CurrentOption):

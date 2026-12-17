@@ -52,6 +52,7 @@ from src.screen_reader import ScreenReader
 from src.result import OneResult, DetailedResult, bpim2_savecache
 from src.result_database import ResultDatabase
 from src.result_stats_writer import ResultStatsWriter
+from src.result_rival_images import RivalImage, match_rival_images, paste_rival_images
 from src.rival_data import RivalManager
 from src.logger import get_logger
 logger = get_logger('notes_counter')
@@ -362,6 +363,8 @@ class MainWindow(MainWindowUI):
             legacy_cache_path=self.config.account_rival_cache_path(),
         )
         self.result_database.rival_manager = self.rival_manager
+        self.rival_images = RivalImage.load_all(self.config.selected_account)
+        self._broadcast_rival_images = []
         self.screen_reader = ScreenReader()
         self.songinfo_update_finished.connect(self.on_songinfo_update_finished)
         
@@ -648,10 +651,17 @@ class MainWindow(MainWindowUI):
             self.ui.message.notify_rename_v2_config,
         )
 
+    def current_result_image(self):
+        """保存・加工やファイルからのログ取り込みを経ていない直近の取得画像。"""
+        if self.current_mode != detect_mode.result or not self.obs_manager.is_capture_ready():
+            return None
+        return getattr(self.obs_manager.screen, 'original', None)
+
     def open_config_dialog(self):
         """設定ダイアログを開く"""
         old_rivals = copy.deepcopy(self.config.rivals)
-        dialog = ConfigDialog(self.config, self.result_database, self.screen_reader, self)
+        dialog = ConfigDialog(self.config, self.result_database, self.screen_reader, self,
+                              live_result=self.current_result_image)
         if dialog.exec():
             # 設定が保存された場合、全てのクラスに設定を反映
             self.update_all_configs()
@@ -694,6 +704,7 @@ class MainWindow(MainWindowUI):
         )
         if not self.config.select_account(account_id):
             return
+        self.rival_images = RivalImage.load_all(self.config.selected_account)
         self.config.save_config()
 
         self.rival_manager.switch_database(
@@ -759,6 +770,7 @@ class MainWindow(MainWindowUI):
         self.random_lane_analysis.set_detection_bands(self.config.random_lane_detection_bands)
         self.random_lane_analysis.set_template_folder(self.config.random_lane_template_folder)
         self.game_overlay.set_config(self.config)
+        self.rival_images = RivalImage.load_all(self.config.selected_account)
         self._update_main_timer_interval()
         if hasattr(self.result_database, "restart_mobile_http_server"):
             self.result_database.restart_mobile_http_server()
@@ -780,11 +792,23 @@ class MainWindow(MainWindowUI):
 
     def update_game_overlay(self):
         server = self.result_database.ws_server
+        capture_ready = self.obs_manager.is_capture_ready() and self.obs_manager.screen is not None
+        placements = []
+        if (self.current_mode == detect_mode.result and capture_ready and self.rival_images
+                and (self.config.broadcast_rival_images
+                     or (self.config.enable_game_overlay and self.config.overlay_rival_images))):
+            # 保存済みでも順位の変動・RADAR切り替えに追従する。
+            placements = match_rival_images(self.obs_manager.screen.original, self.rival_images)
+        broadcast = placements if self.config.broadcast_rival_images else []
+        if broadcast != self._broadcast_rival_images:
+            self.result_database.broadcast_rival_images(broadcast)
+            self._broadcast_rival_images = broadcast
         self.game_overlay.update(
             self.current_mode,
             (server.random_lane_data or {}) if server else {},
             server.port if server else self.config.websocket_data_port,
-            capture_ready=self.obs_manager.is_capture_ready() and self.obs_manager.screen is not None,
+            capture_ready=capture_ready,
+            rival_images=placements,
             select_data=self._select_overlay_data,
             daily_stats={
                 'playcount': self.play_count,
@@ -991,6 +1015,12 @@ class MainWindow(MainWindowUI):
                         screen = mosaic_other_rival_names(screen, detailed_result.result_side)
                         screen = cut_rival_area(screen, detailed_result.result_side)
                         filename += f"_cut{detailed_result.result_side.name[1:]}"
+                    if (self.config.modify_rivalarea_mode != config_modify_rivalarea.cut
+                            and self.config.save_rival_images and self.rival_images):
+                        placements = match_rival_images(
+                            original_screen, self.rival_images, detailed_result.result_side
+                        )
+                        screen = paste_rival_images(screen, placements)
                 except Exception:
                     logger.error(
                         f"リザルト画像の加工エラー。"

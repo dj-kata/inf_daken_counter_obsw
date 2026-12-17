@@ -4,13 +4,15 @@ Run with QT_QPA_PLATFORM=offscreen in an environment with Qt WebEngine's native
 libraries. Container-only Chromium flags, if needed, belong in the invocation.
 """
 
+import base64
 import json
 from pathlib import Path
 import threading
 import time
 import unittest
 
-from PySide6.QtCore import QCoreApplication, QEvent
+from PIL import Image
+from PySide6.QtCore import QCoreApplication, QEvent, QUrl
 from PySide6.QtWidgets import QApplication
 from websockets.sync.server import serve
 
@@ -20,6 +22,7 @@ except ImportError:
     QWebEngineView = None
 
 from src.game_overlay import HtmlLogOverlay, LOG_RECTS
+from src.result_rival_images import icon_png
 
 
 class HistoryTemplateLabelTests(unittest.TestCase):
@@ -112,6 +115,31 @@ class GameOverlayHtmlTests(unittest.TestCase):
         self.assertGreater(size[3], 0)
         self.assertLessEqual(size[0], size[2] + 1)
         self.assertLessEqual(size[1], size[3] + 1)
+
+    def test_rival_images_follow_positions_and_clear_on_empty_or_disconnect(self):
+        path = Path(__file__).resolve().parents[1] / 'template' / 'result_rival_images.html'
+        url = QUrl.fromLocalFile(str(path))
+        url.setQuery(f'websocket_host=127.0.0.1&websocket_port={self.port}')
+        self.window.present((0, 0, 1920, 1080))
+        self.window.view.setUrl(url)
+        self.wait_for(lambda: self.loaded and self.connections)
+        png = base64.b64encode(icon_png(Image.new('RGB', (40, 40), 'red'))).decode('ascii')
+
+        def send(items):
+            self.connections[-1].send(json.dumps({'type': 'rival_images', 'data': {'items': items}}))
+
+        def bounds():
+            return self.javascript("""Array.from(document.images,
+                i => [i.offsetLeft, i.offsetTop, i.naturalWidth, i.naturalHeight]).join(',')""")
+
+        send([{'x': 1801, 'y': 239, 'png': png}])
+        self.wait_for(lambda: bounds() == '1801,239,116,128')
+        send([])
+        self.wait_for(lambda: bounds() == '')
+        send([{'x': 461, 'y': 769, 'png': png}])
+        self.wait_for(lambda: bounds() == '461,769,116,128')
+        self.connections[-1].close()
+        self.wait_for(lambda: bounds() == '')
 
     def test_real_templates_receive_snapshots_live_updates_and_fit_all_rows(self):
         self.window.present(LOG_RECTS['song_history'])
