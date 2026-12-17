@@ -47,6 +47,7 @@ D&Dで追加したブラウザソースは、打鍵カウンタが起動中の�
 | [`whole_layout.html`](#whole-layout) | 配信画面風のレイアウト | 1920×1080 |
 | [`history_cursong.html`](#history) | 現在の曲のプレー履歴 | レイアウトに合わせて調整 |
 | [`rival.html`](#rival) | 現在の曲のライバル比較 | レイアウトに合わせて調整 |
+| [`result_rival_images.html`](#result-rival-images) | リザルトの自分・ライバルの画像 | 1920×1080 |
 | [`today_result.html`](#today-result) | 本日のプレーログ | 1920×1080 |
 | [`today_stats.html`](#today-stats) | 打鍵数・レベル別の統計とプレーログ | 2600×2200 |
 | [`today_receipt.html`](#receipt) | 本日の成果をレシート形式で表示 | 1500×1500 |
@@ -100,6 +101,13 @@ BEST情報行の `PLAY COUNT` 列にある `INFDC` は打鍵カウンタ内に�
 
 RANDOMなどのオプション表示をレーン番号表示へ切り替える場合は、[共通のレーン番号設定](#lane-numbers)を指定します。
 表示行数の初期値は `--max-rows: 20` です。
+
+## リザルトのライバル画像 {#result-rival-images}
+
+「基本設定」→「画像保存」で[自分とライバルの画像を登録](image-save.md#rival-images)し、「OBS用に画像をWebSocketで配信する」をONにします。
+「OBS用テンプレート」から「リザルトのライバル画像」を追加し、ゲーム映像より上に配置します。
+ブラウザソースは1920×1080に設定し、OBS上でゲーム映像の位置と大きさに合わせてください。
+リザルトの「RIVAL」欄が見えている間だけ、該当する行の右端に画像が表示されます。ゲーム映像上の名前は隠れません。
 
 ## ライバル欄ビュー {#rival}
 

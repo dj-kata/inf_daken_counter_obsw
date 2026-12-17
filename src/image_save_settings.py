@@ -8,12 +8,16 @@ from PySide6.QtWidgets import (
 )
 
 from src.classes import config_autosave_image, config_modify_rivalarea
+from src.result_rival_images import RivalImage
+from src.rival_image_dialog import RivalImageDialog
 
 
 class ImageSaveSettings(QWidget):
-    def __init__(self, ui, parent=None):
+    def __init__(self, ui, parent=None, live_result=None):
         super().__init__(parent)
         self.ui = ui
+        self.live_result = live_result
+        self.rival_images = []
         layout = QVBoxLayout(self)
 
         output_group = QGroupBox(self.ui.image_save.output_group)
@@ -67,6 +71,18 @@ class ImageSaveSettings(QWidget):
 
         layout.addWidget(rival_edit_group)
 
+        images_group = QGroupBox(ui.rival_images.title)
+        images_layout = QVBoxLayout(images_group)
+        self.register_images_button = QPushButton()
+        self.register_images_button.clicked.connect(self.edit_rival_images)
+        images_layout.addWidget(self.register_images_button)
+        self.save_rival_images_check = QCheckBox(ui.rival_images.save)
+        self.rivalarea_cut_radio.toggled.connect(self.save_rival_images_check.setDisabled)
+        images_layout.addWidget(self.save_rival_images_check)
+        self.broadcast_rival_images_check = QCheckBox(ui.rival_images.broadcast)
+        images_layout.addWidget(self.broadcast_rival_images_check)
+        layout.addWidget(images_group)
+
         # その他の設定
         other_group = QGroupBox(self.ui.image_save.other_group)
         other_layout = QVBoxLayout()
@@ -77,6 +93,18 @@ class ImageSaveSettings(QWidget):
 
         layout.addWidget(other_group)
         layout.addStretch()
+
+    def edit_rival_images(self):
+        dialog = RivalImageDialog(self.ui, self.rival_images, self.live_result, self)
+        if dialog.exec():
+            self.rival_images = dialog.entries
+            self._refresh_image_count()
+        dialog.deleteLater()
+
+    def _refresh_image_count(self):
+        self.register_images_button.setText(self.ui.rival_images.register.format(
+            count=sum(bool(entry.png) for entry in self.rival_images)
+        ))
 
     def on_browse_clicked(self):
         current_dir = self.image_save_path_edit.text()
@@ -91,6 +119,10 @@ class ImageSaveSettings(QWidget):
     def load_config_values(self, config):
         """設定値を表示する。設定ファイルへの読み書きは行わない。"""
         self.image_save_path_edit.setText(config.image_save_path)
+        self.rival_images = RivalImage.load_all(config.selected_account)
+        self._refresh_image_count()
+        self.save_rival_images_check.setChecked(config.save_rival_images)
+        self.broadcast_rival_images_check.setChecked(config.broadcast_rival_images)
         if hasattr(config, 'autosave_image_mode'):
             button = self.autosave_button_group.button(config.autosave_image_mode.value)
             if button:
@@ -110,3 +142,6 @@ class ImageSaveSettings(QWidget):
         config.modify_rivalarea_mode = config_modify_rivalarea(self.rivalarea_button_group.checkedId())
         config.write_statistics = self.write_statistics_check.isChecked()
         config.image_save_path = self.image_save_path_edit.text()
+        config.selected_account['result_rival_images'] = [entry.to_config() for entry in self.rival_images]
+        config.save_rival_images = self.save_rival_images_check.isChecked()
+        config.broadcast_rival_images = self.broadcast_rival_images_check.isChecked()

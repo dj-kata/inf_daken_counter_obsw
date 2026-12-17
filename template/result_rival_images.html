@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>リザルトのライバル画像</title>
+  <link rel="stylesheet" href="../out/websocket.css">
+  <style>
+    html, body { margin: 0; overflow: hidden; background: transparent; }
+    img { position: absolute; }
+  </style>
+</head>
+<body>
+  <div id="rivals"></div>
+  <script>
+    const panel = document.getElementById('rivals');
+    const params = new URLSearchParams(location.search);
+    function connect() {
+      const css = getComputedStyle(document.documentElement);
+      const host = params.get('websocket_host') ||
+        css.getPropertyValue('--websocket-host').trim().replace(/['"]/g, '') ||
+        location.hostname || '127.0.0.1';
+      const port = parseInt(params.get('websocket_port') ||
+        css.getPropertyValue('--websocket-port'), 10) || 8767;
+      const ws = new WebSocket(`ws://${host}:${port}`);
+      ws.onmessage = event => {
+        const message = JSON.parse(event.data);
+        if (message.type !== 'rival_images') return;
+        panel.replaceChildren(...message.data.items.map(item => {
+          const icon = new Image();
+          icon.src = 'data:image/png;base64,' + item.png;
+          icon.style.left = item.x + 'px';
+          icon.style.top = item.y + 'px';
+          return icon;
+        }));
+      };
+      ws.onclose = () => {
+        panel.replaceChildren();
+        setTimeout(connect, 3000);
+      };
+    }
+    connect();
+  </script>
+</body>
+</html>

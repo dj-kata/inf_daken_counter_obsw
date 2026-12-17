@@ -7,11 +7,12 @@ import sys
 import time
 
 from PySide6.QtCore import QLibraryInfo, QRectF, QTime, Qt, QtMsgType, QUrl, QUrlQuery, qInstallMessageHandler
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 
 from src.classes import detect_mode
 from src.logger import get_logger
+from src.result_rival_images import ICON_SIZE
 from src.webengine_runtime import configure_frozen_webengine, validate_webengine_version
 
 logger = get_logger(__name__)
@@ -300,6 +301,36 @@ class OverlayWindow(QWidget):
                 logger.warning('Failed to position game overlay: %s', rect)
 
 
+class RivalImageOverlay(OverlayWindow):
+    """ライバル欄の右端だけを覆う透過ウィンドウ。"""
+
+    def __init__(self):
+        super().__init__()
+        self.placements = []
+        self.pixmaps = []
+
+    def show_images(self, placements, bbox):
+        if self.placements != placements:
+            self.placements = placements
+            self.pixmaps = []
+            for item in placements:
+                pixmap = QPixmap()
+                pixmap.loadFromData(item.png)
+                self.pixmaps.append(pixmap)
+            self.update()
+        width, height = ICON_SIZE
+        first = placements[0]
+        self.strip_height = placements[-1].y - first.y + height
+        self.present(scaled_rect((first.x, first.y, width, self.strip_height), bbox))
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.scale(self.width() / ICON_SIZE[0], self.height() / self.strip_height)
+        for item, pixmap in zip(self.placements, self.pixmaps):
+            painter.drawPixmap(0, item.y - self.placements[0].y, pixmap)
+
+
 class RandomLaneOverlay(OverlayWindow):
     def __init__(self):
         super().__init__()
@@ -514,6 +545,7 @@ class GameOverlay:
         self.template_dir = Path(template_dir) if template_dir else base / 'template'
         self.error_callback = error_callback
         self.random_window = None
+        self.rival_image_window = None
         self.log_window = None
         self.missing_chart_window = None
         self.difficulty_window = None
@@ -542,7 +574,8 @@ class GameOverlay:
             self._game_bbox = self._target.get_target_bbox()
         return self._game_bbox
 
-    def update(self, mode, state, port, capture_ready=True, select_data=None, daily_stats=None):
+    def update(self, mode, state, port, capture_ready=True, select_data=None, daily_stats=None,
+               rival_images=None):
         if self._closed:
             return
         item = visible_overlay(self.config, mode, state, capture_ready)
@@ -560,12 +593,16 @@ class GameOverlay:
         daily_period = getattr(self.config, 'overlay_daily_stats_period', 'always')
         period_matches = daily_stats_period_matches(daily_period, mode)
         show_daily = daily_enabled and period_matches
-        target_checked = bool(item or show_missing or show_difficulty or show_daily)
+        show_rivals = (
+            self.config.enable_game_overlay and capture_ready and mode == detect_mode.result
+            and self.config.overlay_rival_images and bool(rival_images)
+        )
+        target_checked = bool(item or show_missing or show_difficulty or show_daily or show_rivals)
         bbox = self._target_bbox() if target_checked else None
         valid_bbox = bool(bbox and bbox[2] > bbox[0] and bbox[3] > bbox[1])
         if not valid_bbox:
             item = None
-            show_missing = show_difficulty = show_daily = False
+            show_missing = show_difficulty = show_daily = show_rivals = False
         show_clock = show_daily and getattr(self.config, 'overlay_daily_stats_clock', False)
         daily_visibility_state = (
             show_daily, daily_enabled, daily_period, mode, period_matches,
@@ -586,6 +623,7 @@ class GameOverlay:
             (self.missing_chart_window, show_missing),
             (self.difficulty_window, show_difficulty),
             (self.daily_stats_window, show_daily),
+            (self.rival_image_window, show_rivals),
         ):
             if window is not None and not visible:
                 window.hide()
@@ -611,6 +649,10 @@ class GameOverlay:
                 logger.exception('Failed to initialize game log overlay')
                 if self.error_callback:
                     self.error_callback()
+        if show_rivals:
+            if self.rival_image_window is None:
+                self.rival_image_window = RivalImageOverlay()
+            self.rival_image_window.show_images(rival_images, bbox)
         if show_missing:
             if self.missing_chart_window is None:
                 self.missing_chart_window = MissingChartOverlay()
@@ -631,12 +673,13 @@ class GameOverlay:
     def close(self):
         self._closed = True
         for window in (self.random_window, self.log_window, self.missing_chart_window,
-                       self.difficulty_window, self.daily_stats_window):
+                       self.difficulty_window, self.daily_stats_window, self.rival_image_window):
             if window is not None:
                 window.close()
                 window.deleteLater()
         self.random_window = self.log_window = self.missing_chart_window = None
         self.difficulty_window = self.daily_stats_window = None
+        self.rival_image_window = None
         self._target = None
         self._log_failed = False
         self._game_bbox = None

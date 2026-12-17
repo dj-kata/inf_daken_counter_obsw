@@ -83,6 +83,12 @@ HTML_VIEWS = (
         1920, 1080, "view-rival.png",
     ),
     HtmlView(
+        "result_rival_images.html", "リザルトのライバル画像", "Result rival images",
+        "画像保存タブで登録・配信した画像をゲーム映像に重ねる",
+        "Overlay images registered and shared in Image Saving on the game capture",
+        1920, 1080,
+    ),
+    HtmlView(
         "graph.html", "ノーツ数グラフ", "Notes graph",
         "本日のノーツ数の推移", "Today's notes progress",
         500, 250, "view-graph.png",

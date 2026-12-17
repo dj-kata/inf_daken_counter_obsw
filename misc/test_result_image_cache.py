@@ -13,10 +13,11 @@ import urllib.request
 
 from PIL import Image
 
-from src.classes import config_autosave_image, config_modify_rivalarea, detect_mode
+from src.classes import config_autosave_image, config_modify_rivalarea, detect_mode, result_side
 from src.config import Config
 from src.mobile_http_server import MobileScoreHTTPServer
 from src.result_database import ResultDatabase
+from src.result_rival_images import Placement, icon_png, paste_rival_images
 
 
 class ResultImageCacheTests(unittest.TestCase):
@@ -175,9 +176,10 @@ class ResultImageCacheTests(unittest.TestCase):
         result.is_updated = lambda: updated
         config = SimpleNamespace(autosave_image_mode=config_autosave_image.only_updates,
                                  write_statistics=False, modify_rivalarea_mode=config_modify_rivalarea.invalid,
+                                 save_rival_images=True,
                                  image_save_path=str(self.root / 'results'),
                                  effective_image_save_path=str(self.root / 'results'))
-        window = SimpleNamespace(config=config, result_database=self.db,
+        window = SimpleNamespace(config=config, result_database=self.db, rival_images=[],
                                  screen_reader=SimpleNamespace(screen=SimpleNamespace(original=self.image),
                                                                is_result=lambda: True),
                                  _apply_lane_layout_to_result=Mock(), statusBar=lambda: Mock())
@@ -210,18 +212,44 @@ class ResultImageCacheTests(unittest.TestCase):
     def test_temporary_image_uses_the_configured_rival_area_edit(self):
         result, window, detail = self.save_fixture()
         window.config.modify_rivalarea_mode = config_modify_rivalarea.cut
+        window.rival_images = [Mock()]
         detail.result_side = SimpleNamespace(name='s1p')
         edited = Image.new('RGB', (800, 1080), 'black')
         save = self.save_image_method()
         mosaic = Mock(return_value=self.image)
         cut = Mock(return_value=edited)
-        save.__globals__.update(mosaic_other_rival_names=mosaic, cut_rival_area=cut)
+        match = Mock()
+        save.__globals__.update(mosaic_other_rival_names=mosaic, cut_rival_area=cut,
+                                match_rival_images=match)
         self.assertFalse(save(window, detailed_result=detail, cache_only=True))
         mosaic.assert_called_once_with(self.image, detail.result_side)
         cut.assert_called_once_with(self.image, detail.result_side)
+        match.assert_not_called()
         with Image.open(BytesIO(self.db.get_mobile_result_image_data(100))) as image:
             self.assertEqual(image.size, edited.size)
         self.assertIsNone(result.image_path)
+
+    def test_autosave_recognizes_original_but_pastes_on_mosaic_before_cache_and_save(self):
+        result, window, detail = self.save_fixture(updated=True)
+        window.config.modify_rivalarea_mode = config_modify_rivalarea.mosaic
+        window.rival_images = [Mock()]
+        detail.result_side = result_side._1p
+        png = icon_png(Image.new('RGB', (40, 40), 'red'))
+        match = Mock(return_value=[Placement(1832, 269, png)])
+        save = self.save_image_method()
+        save.__globals__.update(
+            mosaic_rival_area=lambda image, side: Image.new('RGB', image.size, 'black'),
+            mosaic_other_rival_names=lambda image, side: image,
+            match_rival_images=match, paste_rival_images=paste_rival_images,
+        )
+        with patch.object(self.db, 'save'):
+            self.assertTrue(save(window, skip_no_update=True, detailed_result=detail))
+        match.assert_called_once_with(self.image, window.rival_images, result_side._1p)
+        for path in (result.image_path, self.db._cached_result_image(result)):
+            with Image.open(path) as image:
+                self.assertEqual(image.getpixel((1500, 298)), (0, 0, 0))
+                self.assertEqual(image.getpixel((1868, 313)), (255, 0, 0))
+        self.assertEqual(self.image.getpixel((1868, 313)), (30, 60, 90))
 
     def test_cache_failure_does_not_prevent_permanent_save(self):
         result, window, detail = self.save_fixture()

@@ -127,13 +127,14 @@ class PklImportWorker(QThread):
 class ConfigDialog(QDialog):
     """設定ダイアログクラス"""
     
-    def __init__(self, config: Config, result_database:ResultDatabase=None, screen_reader:ScreenReader=None, parent=None):
+    def __init__(self, config: Config, result_database:ResultDatabase=None, screen_reader:ScreenReader=None, parent=None, live_result=None):
         super().__init__(parent)
         
         self.config = config
         self.ui:UIText = load_ui_text(config)
         self.result_database = result_database
         self.screen_reader = screen_reader
+        self.live_result = live_result
         
         # ダイアログ設定
         self.setWindowTitle(self.ui.window.settings_title)
@@ -438,7 +439,7 @@ class ConfigDialog(QDialog):
         self.overlay_items_group = QGroupBox(self.ui.overlay.items)
         items_layout = QVBoxLayout(self.overlay_items_group)
         self.overlay_item_checks = {}
-        for key in ('random_lane', 'song_history', 'today_results',
+        for key in ('random_lane', 'song_history', 'rival_images', 'today_results',
                     'missing_chart', 'chart_difficulty', 'daily_stats'):
             check = QCheckBox(getattr(self.ui.overlay, key))
             self.overlay_item_checks[key] = check
@@ -709,7 +710,7 @@ class ConfigDialog(QDialog):
     
     def create_image_save_tab(self):
         """画像保存設定タブ"""
-        self.image_save_tab = ImageSaveSettings(self.ui, self)
+        self.image_save_tab = ImageSaveSettings(self.ui, self, self.live_result)
         self.image_save_path_edit = self.image_save_tab.image_save_path_edit
         self.browse_button = self.image_save_tab.browse_button
         return self.image_save_tab

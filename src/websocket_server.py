@@ -41,6 +41,7 @@ class DataWebSocketServer:
         self.history_cursong_data = None
         self.today_stats_data = None
         self.random_lane_data = None
+        self.rival_images = None
         
     async def register_client(self, websocket):
         """クライアントを登録し、最新データを送信"""
@@ -56,6 +57,8 @@ class DataWebSocketServer:
                 'type': 'random_lane',
                 'data': self.random_lane_data
             }))
+        if self.rival_images is not None:
+            await websocket.send(json.dumps({'type': 'rival_images', 'data': self.rival_images}))
         if self.graph_data:
             await websocket.send(json.dumps({
                 'type': 'graph',
@@ -238,6 +241,19 @@ class DataWebSocketServer:
             asyncio.run_coroutine_threadsafe(
                 self.broadcast_random_lane_data(data), self.loop
             )
+
+    async def broadcast_rival_images(self, data: dict):
+        self.rival_images = data
+        if self.clients:
+            message = json.dumps({'type': 'rival_images', 'data': data})
+            await asyncio.gather(
+                *[client.send(message) for client in self.clients],
+                return_exceptions=True
+            )
+
+    def update_rival_images(self, data: dict):
+        if self.loop:
+            asyncio.run_coroutine_threadsafe(self.broadcast_rival_images(data), self.loop)
     
     def update_option_data(self, data: dict):
         """グラフデータを更新（同期メソッド）"""
