@@ -67,8 +67,8 @@ class RivalImageTests(unittest.TestCase):
             image.putpixel((x+158, 290), (60, 60, 60))  # light capture noise
             found = match_rival_images(image, self.entries, side)
             self.assertEqual(found, [
-                (x+474, 261, self.icons[1]), (x+474, 685, self.icons[2]),
-                (x+474, 791, self.icons[0]),
+                (x+461, 239, self.icons[1]), (x+461, 663, self.icons[2]),
+                (x+461, 769, self.icons[0]),
             ])
             self.assertEqual(found, match_rival_images(image, self.entries))
             output = paste_rival_images(image, found)
@@ -76,21 +76,30 @@ class RivalImageTests(unittest.TestCase):
             self.assertEqual(output.getpixel((x+528, 792)), (0, 0, 0))  # transparent padding
             self.assertEqual(image.getpixel((x+528, 842)), (0, 0, 0))
 
-    def test_legacy_icon_keeps_assignment_and_is_scaled_to_new_canvas(self):
-        icon = Image.new('RGBA', (72, 88))
-        ImageDraw.Draw(icon).rectangle((0, 8, 71, 79), fill='red')
-        buffer = BytesIO()
-        icon.save(buffer, 'PNG')
-        entry = RivalImage(self.entries[0].mask, buffer.getvalue())
-        loaded = RivalImage.load_all({'result_rival_images': [entry.to_config()]})
-        placements = match_rival_images(self.image, loaded)
-        self.assertEqual(len(placements), 1)
-        with Image.open(BytesIO(placements[0].png)) as expanded:
-            self.assertEqual(expanded.size, (104, 104))
-            self.assertGreater(expanded.getbbox()[2] - expanded.getbbox()[0], 72)
-            self.assertEqual(expanded.getpixel((0, 0))[3], 0)
+    def test_previous_icons_keep_assignments_and_visible_content_fills_the_height(self):
+        for size in ((72, 88), (104, 104)):
+            with self.subTest(size=size):
+                icon = Image.new('RGBA', size)
+                ImageDraw.Draw(icon).rectangle((19, 15, 50, 67), fill='red')
+                buffer = BytesIO()
+                icon.save(buffer, 'PNG')
+                entry = RivalImage(self.entries[0].mask, buffer.getvalue())
+                loaded = RivalImage.load_all({'result_rival_images': [entry.to_config()]})
+                placements = match_rival_images(self.image, loaded)
+                self.assertEqual(len(placements), 1)
+                with Image.open(BytesIO(placements[0].png)) as expanded:
+                    self.assertEqual(expanded.size, (116, 128))
+                    self.assertEqual(expanded.getbbox()[1::2], (0, 128))
+                    self.assertEqual(expanded.getpixel((0, 0))[3], 0)
 
-    def test_larger_icons_keep_the_name_and_score_area_and_do_not_overlap(self):
+    def test_new_art_trims_transparent_margins_without_distorting(self):
+        image = Image.new('RGBA', (240, 240))
+        ImageDraw.Draw(image).rectangle((88, 56, 151, 183), fill='red')
+        with Image.open(BytesIO(icon_png(image))) as icon:
+            self.assertEqual(icon.size, (116, 128))
+            self.assertEqual(icon.getbbox(), (26, 0, 90, 128))
+
+    def test_larger_icons_keep_the_name_and_score_area_with_infinitas_row_positions(self):
         icon = icon_png(Image.new('RGBA', (40, 40), 'red'))
         entries = [RivalImage(self.entries[0].mask, icon)]
         for origin in (0, 1340):
@@ -98,12 +107,14 @@ class RivalImageTests(unittest.TestCase):
             placements = match_rival_images(image, entries)
             self.assertEqual(len(placements), 2)
             first, second = placements
-            self.assertLessEqual(first.y + 104, second.y)
+            self.assertEqual(second.y - first.y, 106)
+            self.assertEqual(first.y, 239)
+            self.assertGreater(first.y + 128, second.y)
             output = paste_rival_images(image, placements)
-            self.assertEqual(output.crop((origin, 261, origin+474, 471)).tobytes(),
-                             image.crop((origin, 261, origin+474, 471)).tobytes())
-            self.assertEqual(output.getpixel((origin+577, first.y)), (255, 0, 0))
-            self.assertEqual(output.getpixel((origin+578, first.y)), (0, 0, 0))
+            self.assertEqual(output.crop((origin, 239, origin+461, 473)).tobytes(),
+                             image.crop((origin, 239, origin+461, 473)).tobytes())
+            self.assertEqual(output.getpixel((origin+576, first.y + 15)), (255, 0, 0))
+            self.assertEqual(output.getpixel((origin+577, first.y + 15)), (0, 0, 0))
 
     def test_absent_radar_cut_mosaic_wrong_side_unassigned_and_ambiguous(self):
         for image in (None, result_frame([]), result_frame(['A'], border='#602abc'),
@@ -167,7 +178,7 @@ class RivalSettingsTests(unittest.TestCase):
                 entries = RivalImage.load_all(loaded.selected_account)
                 self.assertEqual(len(entries), 4)
                 self.assertEqual(match_rival_images(result_frame(['B', 'A']), entries),
-                                 [(1814, 367, original.png)])
+                                 [(1801, 345, original.png)])
                 loaded.accounts.append({'id': 'second', 'name': 'Second'})
                 loaded.select_account('second')
                 self.assertEqual(RivalImage.load_all(loaded.selected_account), [])
@@ -181,14 +192,14 @@ class RivalSettingsTests(unittest.TestCase):
         self.config.enable_game_overlay = True
         overlay = GameOverlay(self.config)
         self.addCleanup(overlay.close)
-        png = icon_png(Image.new('RGB', (104, 104), 'red'))
-        items = [Placement(474, 261, png), Placement(474, 791, png)]
+        png = icon_png(Image.new('RGB', (116, 128), 'red'))
+        items = [Placement(461, 239, png), Placement(461, 769, png)]
         with patch.object(overlay, '_target_bbox', return_value=(0, 0, 1920, 1080)), \
                 patch('src.game_overlay.HtmlLogOverlay') as history:
             overlay.update(detect_mode.result, {}, 8767, rival_images=items)
-            history.return_value.present.assert_called_once()
+            history.return_value.present.assert_called_once_with((581, 360, 764, 585))
             panel = overlay.rival_image_window
-            self.assertEqual(panel._desktop_rect, (474, 261, 104, 634))
+            self.assertEqual(panel._desktop_rect, (461, 239, 116, 658))
             image = panel.grab().toImage()
             self.assertEqual(image.pixelColor(15, 570).name(), '#ff0000')
             self.assertEqual(image.pixelColor(15, 200).alpha(), 0)
@@ -222,10 +233,10 @@ class RivalSettingsTests(unittest.TestCase):
         self.config.broadcast_rival_images = True
         update(window)
         update(window)
-        broadcast.assert_called_once_with([(1814, 261, b'icon')])
+        broadcast.assert_called_once_with([(1801, 239, b'icon')])
         source.screen.original = result_frame(['B', 'A'])
         update(window)
-        broadcast.assert_called_with([(1814, 367, b'icon')])
+        broadcast.assert_called_with([(1801, 345, b'icon')])
         source.screen.original = result_frame(['A'], border='purple')
         update(window)
         broadcast.assert_called_with([])
@@ -237,10 +248,10 @@ class RivalWebSocketTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_coordinates_and_icon_are_sent_and_clear_replaces_snapshot(self):
         db = ResultDatabase.__new__(ResultDatabase)
         db.ws_server = Mock()
-        db.broadcast_rival_images([Placement(474, 261, b'png')])
+        db.broadcast_rival_images([Placement(461, 239, b'png')])
         data = db.ws_server.update_rival_images.call_args.args[0]
         self.assertEqual(data, {'items': [
-            {'x': 474, 'y': 261, 'png': base64.b64encode(b'png').decode('ascii')},
+            {'x': 461, 'y': 239, 'png': base64.b64encode(b'png').decode('ascii')},
         ]})
         server = DataWebSocketServer()
         await server.broadcast_rival_images(data)

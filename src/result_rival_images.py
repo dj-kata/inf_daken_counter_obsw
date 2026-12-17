@@ -14,8 +14,10 @@ from src.classes import result_side
 # 1920×1080基準。2Pでもパネルの中身は左右反転しない。
 PANEL_X = {result_side._1p: 1340, result_side._2p: 0}
 ROW_STEP = 106
-ICON_SIZE = (104, 104)
-LEGACY_ICON_SIZE = (72, 88)
+ICON_SIZE = (116, 128)
+LEGACY_ICON_SIZES = ((72, 88), (104, 104))
+ICON_X = 461
+ICON_TOP_OFFSET = -30
 NAME_SIZE = (78, 20)  # 13px × 6文字
 
 
@@ -47,8 +49,8 @@ def rival_rows(image, side=None):
             name = image.crop((left, top, left + NAME_SIZE[0], top + NAME_SIZE[1]))
             mask = np.asarray(name.convert('L')) > 175
             if mask.sum() >= 6:
-                # 名前やスコアを避け、枠の右端から少し外に張り出す。
-                yield x + 474, y - 8, mask
+                # 点数欄の右に置き、足元を保ったまま行の上側へ張り出す。
+                yield x + ICON_X, y + ICON_TOP_OFFSET, mask
         return
 
 
@@ -62,6 +64,10 @@ def same_name(left, right):
 def icon_png(image):
     """縦横比と透過を保ち、貼付用の小さなPNGだけを設定に保存する。"""
     image = ImageOps.exif_transpose(image).convert('RGBA')
+    # 透過PNGの余白でキャラクター本体が小さくならないようにする。
+    bounds = image.getchannel('A').getbbox()
+    if bounds:
+        image = image.crop(bounds)
     icon = ImageOps.pad(image, ICON_SIZE, method=Image.Resampling.LANCZOS)
     icon.info.clear()
     buffer = BytesIO()
@@ -91,10 +97,10 @@ class RivalImage:
                 png = base64.b64decode(data['image_png'], validate=True)
                 if png:
                     with Image.open(BytesIO(png), formats=['PNG']) as icon:
-                        if icon.size not in (ICON_SIZE, LEGACY_ICON_SIZE) or icon.mode != 'RGBA':
+                        if icon.size not in (ICON_SIZE, *LEGACY_ICON_SIZES) or icon.mode != 'RGBA':
                             continue
                         icon.load()
-                        if icon.size == LEGACY_ICON_SIZE:
+                        if icon.size in LEGACY_ICON_SIZES:
                             png = icon_png(icon)
                 entries.append(cls(mask, png))
             except (KeyError, TypeError, ValueError, OSError, Image.DecompressionBombError):

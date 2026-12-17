@@ -643,7 +643,15 @@ class GameOverlay:
                     item, port, show_lane_numbers=self.config.overlay_show_lane_numbers,
                     max_rows=max_rows, text_scale=text_scale,
                 )
-                self.log_window.present(scaled_rect(LOG_RECTS[item], bbox))
+                log_rect = LOG_RECTS[item]
+                if item == 'song_history' and show_rivals:
+                    left, top, width, height = log_rect
+                    # 2Pではライバル欄のすぐ右に履歴がある。右端を保って少し詰める。
+                    rival_x = rival_images[0].x
+                    if rival_x < left:
+                        inset = max(0, rival_x + ICON_SIZE[0] + 4 - left)
+                        log_rect = left + inset, top, width - inset, height
+                self.log_window.present(scaled_rect(log_rect, bbox))
             except Exception:
                 self._log_failed = True
                 logger.exception('Failed to initialize game log overlay')

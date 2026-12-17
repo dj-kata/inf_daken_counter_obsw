@@ -132,12 +132,12 @@ class GameOverlayHtmlTests(unittest.TestCase):
             return self.javascript("""Array.from(document.images,
                 i => [i.offsetLeft, i.offsetTop, i.naturalWidth, i.naturalHeight]).join(',')""")
 
-        send([{'x': 1814, 'y': 261, 'png': png}])
-        self.wait_for(lambda: bounds() == '1814,261,104,104')
+        send([{'x': 1801, 'y': 239, 'png': png}])
+        self.wait_for(lambda: bounds() == '1801,239,116,128')
         send([])
         self.wait_for(lambda: bounds() == '')
-        send([{'x': 474, 'y': 791, 'png': png}])
-        self.wait_for(lambda: bounds() == '474,791,104,104')
+        send([{'x': 461, 'y': 769, 'png': png}])
+        self.wait_for(lambda: bounds() == '461,769,116,128')
         self.connections[-1].close()
         self.wait_for(lambda: bounds() == '')
 
