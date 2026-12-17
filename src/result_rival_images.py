@@ -14,7 +14,8 @@ from src.classes import result_side
 # 1920×1080基準。2Pでもパネルの中身は左右反転しない。
 PANEL_X = {result_side._1p: 1340, result_side._2p: 0}
 ROW_STEP = 106
-ICON_SIZE = (72, 88)
+ICON_SIZE = (104, 104)
+LEGACY_ICON_SIZE = (72, 88)
 NAME_SIZE = (78, 20)  # 13px × 6文字
 
 
@@ -46,7 +47,8 @@ def rival_rows(image, side=None):
             name = image.crop((left, top, left + NAME_SIZE[0], top + NAME_SIZE[1]))
             mask = np.asarray(name.convert('L')) > 175
             if mask.sum() >= 6:
-                yield x + 492, y, mask
+                # 名前やスコアを避け、枠の右端から少し外に張り出す。
+                yield x + 474, y - 8, mask
         return
 
 
@@ -89,9 +91,11 @@ class RivalImage:
                 png = base64.b64decode(data['image_png'], validate=True)
                 if png:
                     with Image.open(BytesIO(png), formats=['PNG']) as icon:
-                        if icon.size != ICON_SIZE or icon.mode != 'RGBA':
+                        if icon.size not in (ICON_SIZE, LEGACY_ICON_SIZE) or icon.mode != 'RGBA':
                             continue
                         icon.load()
+                        if icon.size == LEGACY_ICON_SIZE:
+                            png = icon_png(icon)
                 entries.append(cls(mask, png))
             except (KeyError, TypeError, ValueError, OSError, Image.DecompressionBombError):
                 # 壊れた1件があっても残りの登録は使用できるようにする。

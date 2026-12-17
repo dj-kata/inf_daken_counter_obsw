@@ -235,7 +235,7 @@ class ResultImageCacheTests(unittest.TestCase):
         window.rival_images = [Mock()]
         detail.result_side = result_side._1p
         png = icon_png(Image.new('RGB', (40, 40), 'red'))
-        match = Mock(return_value=[Placement(1832, 269, png)])
+        match = Mock(return_value=[Placement(1814, 261, png)])
         save = self.save_image_method()
         save.__globals__.update(
             mosaic_rival_area=lambda image, side: Image.new('RGB', image.size, 'black'),
@@ -248,8 +248,8 @@ class ResultImageCacheTests(unittest.TestCase):
         for path in (result.image_path, self.db._cached_result_image(result)):
             with Image.open(path) as image:
                 self.assertEqual(image.getpixel((1500, 298)), (0, 0, 0))
-                self.assertEqual(image.getpixel((1868, 313)), (255, 0, 0))
-        self.assertEqual(self.image.getpixel((1868, 313)), (30, 60, 90))
+                self.assertEqual(image.getpixel((1866, 313)), (255, 0, 0))
+        self.assertEqual(self.image.getpixel((1866, 313)), (30, 60, 90))
 
     def test_cache_failure_does_not_prevent_permanent_save(self):
         result, window, detail = self.save_fixture()
