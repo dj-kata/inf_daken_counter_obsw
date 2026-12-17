@@ -147,13 +147,23 @@ class PosOptionScreen:
 
 class PosMusicSelectScreen:
     '''選曲画面に関する座標とハッシュ'''
-    IS_SELECT_1P = (466, 1000, 466 + 27, 1000 + 27)
-    IS_SELECT_2P = (1422, 1000, 1422 + 27, 1000 + 27)
-    HASH_SELECT  = '007e7e5e5a7e7c00'
+    # 下部の操作案内のアイコンで判定する。案内はコントローラー用とキーボード用の2種類がある
+    _SELECT_GUIDE_HASHES = {
+        'controller': '007e7e5e5a7e7c00',
+        'keyboard':   '003c3c3c3c3c3c00',
+    }
+    _SELECT_GUIDE_COORDS = {
+        ('controller', result_side._1p): (466,  1000, 27, 27),
+        ('controller', result_side._2p): (1422, 1000, 27, 27),
+        ('keyboard',   result_side._1p): (28,   978,  34, 47),
+        ('keyboard',   result_side._2p): (1860, 980,  34, 47),
+    }
 
-    IS_SELECT_KB_1P = (28, 978, 28 + 34, 978 + 47)
-    IS_SELECT_KB_2P = (1860, 980, 1860 + 34, 980 + 47)
-    HASH_SELECT_KB  = '003c3c3c3c3c3c00'
+    @classmethod
+    def select_guides(cls):
+        '''選曲画面の判定に使う(ハッシュ, img.crop()用の範囲)を全パターン分返す。'''
+        for (guide, _side), (x, y, w, h) in cls._SELECT_GUIDE_COORDS.items():
+            yield cls._SELECT_GUIDE_HASHES[guide], (x, y, x + w, y + h)
 
     END_SELECT_AREA = (0, 0, 1920, 380)
     END_SELECT_HASH = '000018082c3fbffe'
