@@ -1,0 +1,17 @@
+INFINITAS打鍵カウンタ｜今日の打鍵数、自己ベスト、OBSでの配信をまとめて管理
+
+今日は何打？　自己ベストが出なかった日も、どれだけプレーしたかを記録に。
+beatmania IIDX INFINITAS 用の非公式ツール「INFINITAS打鍵カウンタ」を、導入から配信での使い方まで紹介します。
+
+ダウンロード：https://github.com/dj-kata/inf_daken_counter_obsw/releases/latest
+使い方：https://dj-kata.github.io/inf_daken_counter_obsw/
+
+0:00 打鍵数とプレーログ
+0:14 ダウンロードとゲーム画面の取得
+0:30 ゲーム上に重ねるオーバーレイ
+0:46 プレー中の集計とリザルトの単曲ログ
+1:02 リザルト画像を自動保存
+1:18 OBSの自動制御
+1:34 VOICEVOXの音声案内とスマホ連携
+
+図解の曲名・譜面は実在します。スコアやプレー履歴は説明用のサンプルです。
