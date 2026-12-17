@@ -145,6 +145,8 @@ build_exe_options = {
         "stream_helper_core.websocket",
         "stream_helper_core.obs",
         "stream_helper_core.spout",
+        "stream_helper_core.qt",
+        "stream_helper_core.github_update",
         "src.game_overlay",
         "src.webengine_runtime",
         # ctypes関連（Windows APIアクセスに必要）

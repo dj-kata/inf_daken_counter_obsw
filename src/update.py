@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-import hashlib
 import os
-import re
 import sys
 import requests
 import shutil
@@ -11,9 +9,11 @@ import threading
 import time
 import webbrowser
 from pathlib import Path
-from packaging import version
 import tkinter as tk
 from tkinter import ttk, messagebox
+from stream_helper_core.github_update import (
+    DigestMismatchError, GitHubReleases, download_verified_asset, parse_release_version,
+)
 
 import traceback
 from src.logger import get_logger
@@ -64,106 +64,37 @@ class GitHubUpdater:
             base_path = os.path.abspath(".")
         return os.path.join(base_path, relative_path)
 
+    def _releases(self):
+        return GitHubReleases(self.github_author, self.github_repo, get=requests.get)
+
     def get_latest_release(self):
         """GitHubから設定に合う最新リリースを取得する。"""
         if self.include_prerelease_updates:
             return self.get_latest_release_including_prereleases()
-
-        url = (
-            f'https://api.github.com/repos/{self.github_author}/'
-            f'{self.github_repo}/releases/latest'
-        )
-        response = requests.get(
-            url,
-            headers={'Accept': 'application/vnd.github+json'},
-            timeout=15,
-        )
-        response.raise_for_status()
-        release = response.json()
-
-        # releases/latest は本来プレリリースとドラフトを除外するが、
-        # APIの応答を防御的に検査して誤更新を防ぐ。
-        if release.get('prerelease') or release.get('draft'):
-            raise RuntimeError('最新リリースが正式版ではありません')
-        tag_name = release.get('tag_name')
-        if not tag_name:
-            raise RuntimeError('最新リリースのタグを取得できませんでした')
-        parsed_version = version.parse(tag_name.split('v.')[-1])
-        if parsed_version.is_prerelease:
-            raise RuntimeError('最新リリースのタグがプレリリースです')
-        return release
+        return self._releases().latest()
 
     def get_latest_release_including_prereleases(self):
-        """正式版とプレリリース版から最新バージョンを取得する。"""
-        url = (
-            f'https://api.github.com/repos/{self.github_author}/'
-            f'{self.github_repo}/releases?per_page=30'
-        )
-        response = requests.get(
-            url,
-            headers={'Accept': 'application/vnd.github+json'},
-            timeout=15,
-        )
-        response.raise_for_status()
-
-        candidates = []
-        for release in response.json():
-            if release.get('draft'):
-                continue
-            tag_name = release.get('tag_name')
-            if not tag_name:
-                continue
-            try:
-                parsed_version = version.parse(tag_name.split('v.')[-1])
-            except Exception:
-                logger.warning(f'バージョンを解釈できないReleaseを除外: {tag_name}')
-                continue
-            candidates.append((parsed_version, release))
-
-        if not candidates:
-            raise RuntimeError('更新対象のReleaseが見つかりませんでした')
-        return max(candidates, key=lambda candidate: candidate[0])[1]
+        return self._releases().latest(include_prereleases=True)
 
     def check_for_updates(self):
-        """
-        GitHubで最新版をチェック
-        
-        Returns:
-            tuple: (is_update_available, latest_version, download_url)
-        """
+        """GitHub更新の確認結果を既存のダイアログ用の状態に反映する。"""
         self.last_release_is_newer = False
         self.last_download_digest = None
         logger.debug(f"github_repo:{self.github_author}/{self.github_repo}")
         try:
-            release = self.get_latest_release()
-            latest_version = release['tag_name']
-            self.last_release_notes = release.get('body') or ''
-            parsed_latest_version = version.parse(latest_version.split('v.')[-1])
-            self.last_release_is_prerelease = bool(
-                release.get('prerelease') or parsed_latest_version.is_prerelease
+            result = self._releases().inspect(
+                self.get_latest_release(),
+                current_version=self.current_version,
+                asset_name=f"{self.zipfile_basename}.zip",
             )
-            self.last_release_url = (
-                release.get('html_url')
-                or f'https://github.com/{self.github_author}/{self.github_repo}/releases/tag/{latest_version}'
-            )
-            logger.debug(f"latest_version:{latest_version}, current:{self.current_version}")
-            self.last_release_is_newer = (
-                parsed_latest_version > version.parse(self.current_version.split('v.')[-1])
-            )
-            if self.last_release_is_newer:
-                for asset in release.get('assets') or []:
-                    if (asset.get('name') != f'{self.zipfile_basename}.zip'
-                            or asset.get('state') != 'uploaded'):
-                        continue
-                    url = asset.get('browser_download_url')
-                    digest = asset.get('digest')
-                    if (isinstance(url, str) and url.startswith('https://github.com/')
-                            and isinstance(digest, str)
-                            and re.fullmatch(r'sha256:[0-9a-fA-F]{64}', digest)):
-                        self.last_download_digest = digest.lower()
-                        return True, latest_version, url
-            return False, latest_version, None
-
+            self.last_release_notes = result.notes
+            self.last_release_url = result.page_url
+            self.last_release_is_prerelease = result.prerelease
+            self.last_release_is_newer = result.newer
+            if result.asset is not None:
+                self.last_download_digest = result.asset.digest
+                return True, result.tag, result.asset.url
+            return False, result.tag, None
         except Exception as e:
             self.last_release_notes = None
             self.last_release_url = None
@@ -171,7 +102,7 @@ class GitHubUpdater:
             self.last_release_is_newer = False
             print(f"アップデートチェックエラー: {e}")
             return False, None, None
-    
+
     def create_gui(self):
         """アップデート用GUIの作成"""
         self.root = tk.Tk()
@@ -331,27 +262,22 @@ class GitHubUpdater:
             self.root.update()
     
     def download_file(self, url, filepath, expected_digest):
-        """配布ZIPをダウンロードしながら、GitHubのSHA-256と照合する。"""
+        """検証済みの配布物だけをアプリの一時ディレクトリへ保存する。"""
         self.update_status("最新版をダウンロード中...", 0)
-        checksum = hashlib.sha256()
-        with requests.get(url, stream=True, timeout=30) as response:
-            response.raise_for_status()
-            total_size = int(response.headers.get('content-length', 0))
-            downloaded_size = 0
-            with open(filepath, 'wb') as f:
-                for chunk in response.iter_content(chunk_size=8192):
-                    if chunk:
-                        f.write(chunk)
-                        checksum.update(chunk)
-                        downloaded_size += len(chunk)
-                        if total_size > 0:
-                            progress = (downloaded_size / total_size) * 50  # 50%まで
-                            self.update_status(
-                                f"ダウンロード中... {downloaded_size // 1024}KB / {total_size // 1024}KB",
-                                progress,
-                            )
-        if f'sha256:{checksum.hexdigest()}' != expected_digest:
-            raise RuntimeError('更新用ZIPのSHA-256がGitHubの情報と一致しません。')
+
+        def progress(downloaded, total):
+            if total is not None:
+                self.update_status(
+                    f"ダウンロード中... {downloaded // 1024}KB / {total // 1024}KB",
+                    min(downloaded / total, 1) * 50,
+                )
+
+        try:
+            download_verified_asset(
+                url, filepath, expected_digest, get=requests.get, on_progress=progress,
+            )
+        except DigestMismatchError as exc:
+            raise RuntimeError('更新用ZIPのSHA-256がGitHubの情報と一致しません。') from exc
 
     def create_backup(self):
         """現在のファイルをバックアップ"""
@@ -450,7 +376,7 @@ exit /b 1
         version_file = self.temp_dir / self.zipfile_basename / 'version.txt'
         with version_file.open(encoding='utf-8-sig') as f:
             packaged_version = f.readline().strip()
-        if version.parse(packaged_version.split('v.')[-1]) != version.parse(latest_version.split('v.')[-1]):
+        if parse_release_version(packaged_version) != parse_release_version(latest_version):
             raise RuntimeError(
                 f'更新用ZIPのバージョン（{packaged_version}）がリリース（{latest_version}）と一致しません。'
             )

@@ -15,6 +15,6 @@ dependencies = [
     "opencv-python>=4.13.0.90",
     "pillow>=12.1.0",
     "pyside6>=6.10.2",
-    "stream-helper-core[websocket,obs,spout] @ https://github.com/dj-kata/stream_helper_core/archive/aebee48771d006cf4210b1dea79a2eada668fb885787560f9a921759d6635ab3.tar.gz",
+    "stream-helper-core[websocket,obs,spout,qt,updates] @ https://github.com/dj-kata/stream_helper_core/archive/b33c57d499eab29bb578441dfcdaa7408fd594e18945c2974c8dab07930ddc87.tar.gz",
     "websockets>=16.0",
 ]

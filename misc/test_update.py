@@ -21,28 +21,31 @@ import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
-from packaging import version
+from stream_helper_core.github_update import (
+    DigestMismatchError, GitHubReleases, download_verified_asset, parse_release_version,
+)
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'src/update.py'
 tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
 updater_class = next(node for node in tree.body if isinstance(node, ast.ClassDef)
                      and node.name == 'GitHubUpdater')
-namespace = dict(hashlib=hashlib, os=os, re=re, sys=sys, Path=Path, shutil=shutil, subprocess=subprocess,
+namespace = dict(os=os, sys=sys, Path=Path, shutil=shutil, subprocess=subprocess,
                  logger=Mock(), traceback=SimpleNamespace(format_exc=Mock()),
-                 messagebox=Mock(), threading=Mock(), requests=Mock(), version=version,
-                 webbrowser=Mock())
+                 messagebox=Mock(), threading=Mock(), requests=Mock(), webbrowser=Mock(),
+                 DigestMismatchError=DigestMismatchError, GitHubReleases=GitHubReleases,
+                 download_verified_asset=download_verified_asset, parse_release_version=parse_release_version)
 exec(compile(ast.Module(body=[updater_class], type_ignores=[]), str(SOURCE), 'exec'), namespace)
 GitHubUpdater = namespace['GitHubUpdater']
 ASSET_URL = 'https://github.com/dj-kata/inf_daken_counter_obsw/releases/download/v3.2.0/inf_daken_counter.zip'
 ASSET_DIGEST = 'sha256:' + 'a' * 64
 
 
-def release_asset(**overrides):
+def release_asset(tag='v3.2.0', **overrides):
     return {
         'name': 'inf_daken_counter.zip',
         'state': 'uploaded',
-        'browser_download_url': ASSET_URL,
+        'browser_download_url': ASSET_URL.replace('v3.2.0', tag),
         'digest': ASSET_DIGEST,
         **overrides,
     }
@@ -56,7 +59,10 @@ class UpdateTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.base = Path(directory.name) / '日本語 & space! (100%)'
         self.base.mkdir()
-        self.updater = GitHubUpdater(zipfile_basename='inf_daken_counter',
+        self.app_settings = self.base / "config.json"
+        self.app_settings.write_bytes(b'{"existingSetting": true}')
+        self.updater = GitHubUpdater(github_author='dj-kata', github_repo='inf_daken_counter_obsw',
+                                     zipfile_basename='inf_daken_counter',
                                      main_exe_name='notes_counter.exe')
         self.updater.base_dir = self.base
         self.updater.temp_dir = self.base / 'tmp'
@@ -163,7 +169,7 @@ class UpdateTests(unittest.TestCase):
         }
         namespace['requests'].get.return_value = response
 
-        with self.assertRaisesRegex(RuntimeError, '正式版'):
+        with self.assertRaisesRegex(RuntimeError, 'stable release'):
             self.updater.get_latest_release()
 
     def test_prerelease_version_tag_is_rejected_even_without_github_flag(self):
@@ -176,7 +182,7 @@ class UpdateTests(unittest.TestCase):
         }
         namespace['requests'].get.return_value = response
 
-        with self.assertRaisesRegex(RuntimeError, 'タグがプレリリース'):
+        with self.assertRaisesRegex(RuntimeError, 'prerelease tag'):
             self.updater.get_latest_release()
 
     def test_prerelease_setting_selects_highest_non_draft_release(self):
@@ -227,7 +233,7 @@ class UpdateTests(unittest.TestCase):
                 release_asset(name='Source code'),
                 release_asset(name='inf_daken_counter.zip', state='starter'),
                 release_asset(
-                    browser_download_url='https://github.com/dj-kata/example-asset',
+                    browser_download_url=ASSET_URL,
                     digest='sha256:' + 'A' * 64,
                 ),
             ],
@@ -243,7 +249,7 @@ class UpdateTests(unittest.TestCase):
             self.updater.last_release_url,
             'https://github.com/dj-kata/inf_daken_counter_obsw/releases/tag/v3.2.0',
         )
-        self.assertEqual(download_url, 'https://github.com/dj-kata/example-asset')
+        self.assertEqual(download_url, ASSET_URL)
         self.assertEqual(self.updater.last_download_digest, ASSET_DIGEST)
 
     def test_new_release_without_valid_asset_keeps_notes_but_cannot_update(self):
@@ -274,7 +280,7 @@ class UpdateTests(unittest.TestCase):
         self.updater.include_prerelease_updates = True
         response = Mock()
         response.json.return_value = [
-            {'tag_name': '3.2.0', 'assets': [release_asset()]},
+            {'tag_name': '3.2.0', 'assets': [release_asset('3.2.0')]},
             {'tag_name': '3.3.0-beta.1', 'prerelease': True, 'body': 'Preview', 'assets': []},
         ]
         namespace['requests'].get.return_value = response
@@ -349,7 +355,7 @@ class UpdateTests(unittest.TestCase):
             'html_url': 'https://example.invalid/release',
             'prerelease': True,
             'draft': False,
-            'assets': [release_asset()],
+            'assets': [release_asset('v3.3.0-beta.1')],
         })
 
         available, latest, _download_url = self.updater.check_for_updates()
@@ -358,7 +364,7 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(latest, 'v3.3.0-beta.1')
         self.assertTrue(self.updater.last_release_is_prerelease)
 
-    def run_update_with_archive(self, packaged_version='3.1.3', bad_digest=False):
+    def run_update_with_archive(self, packaged_version='3.1.3', bad_digest=False, network_failure=False):
         archive = BytesIO()
         with ZipFile(archive, 'w') as zf:
             zf.writestr('inf_daken_counter/notes_counter.exe', b'new')
@@ -366,12 +372,20 @@ class UpdateTests(unittest.TestCase):
             zf.writestr('inf_daken_counter/lib/Qt6Core.dll', b'new')
         data = archive.getvalue()
         digest = ASSET_DIGEST if bad_digest else f'sha256:{hashlib.sha256(data).hexdigest()}'
-        response = Mock(headers={'content-length': str(len(data))})
-        response.iter_content.return_value = (data[:30], b'', data[30:])
+        response = Mock(status_code=200, headers={'Content-Length': str(len(data))})
+
+        def chunks():
+            yield data[:30]
+            if network_failure:
+                raise OSError("connection lost")
+            yield b''
+            yield data[30:]
+
+        response.iter_content.return_value = chunks()
         namespace['requests'].get.return_value = nullcontext(response)
         self.updater.current_version = '3.1.2'
         self.updater.get_latest_release = Mock(return_value={
-            'tag_name': 'v3.1.3', 'assets': [release_asset(digest=digest)],
+            'tag_name': 'v3.1.3', 'assets': [release_asset('v3.1.3', digest=digest)],
         })
         self.updater.create_gui = Mock()
         self.updater.confirm_update = Mock(return_value=True)
@@ -404,6 +418,16 @@ class UpdateTests(unittest.TestCase):
         namespace['messagebox'].showerror.assert_called_once()
         self.assertIn('SHA-256', namespace['messagebox'].showerror.call_args.args[1])
         self.assertEqual((self.base / 'lib' / 'Qt6Core.dll').read_bytes(), b'old')
+
+    def test_interrupted_download_cannot_change_the_installation_or_trigger_restart(self):
+        result, launch = self.run_update_with_archive(network_failure=True)
+        self.assertFalse(result)
+        launch.assert_not_called()
+        self.assertFalse(self.source.exists())
+        self.assertFalse(list(self.updater.temp_dir.glob("*.part")))
+        self.assertFalse((self.base / 'restart_update.bat').exists())
+        self.assertEqual((self.base / 'notes_counter.exe').read_bytes(), b'old')
+        self.assertEqual(self.app_settings.read_bytes(), b'{"existingSetting": true}')
 
     def test_wrong_packaged_version_prevents_handoff(self):
         result, launch = self.run_update_with_archive(packaged_version='3.1.2')

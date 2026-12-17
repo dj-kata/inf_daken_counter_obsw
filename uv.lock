@@ -542,7 +542,7 @@ dependencies = [
     { name = "opencv-python" },
     { name = "pillow" },
     { name = "pyside6" },
-    { name = "stream-helper-core", extra = ["obs", "spout", "websocket"] },
+    { name = "stream-helper-core", extra = ["obs", "qt", "spout", "updates", "websocket"] },
     { name = "websockets" },
 ]
 
@@ -558,7 +558,7 @@ requires-dist = [
     { name = "opencv-python", specifier = ">=4.13.0.90" },
     { name = "pillow", specifier = ">=12.1.0" },
     { name = "pyside6", specifier = ">=6.10.2" },
-    { name = "stream-helper-core", extras = ["websocket", "obs", "spout"], url = "https://github.com/dj-kata/stream_helper_core/archive/aebee48771d006cf4210b1dea79a2eada668fb885787560f9a921759d6635ab3.tar.gz" },
+    { name = "stream-helper-core", extras = ["websocket", "obs", "spout", "qt", "updates"], url = "https://github.com/dj-kata/stream_helper_core/archive/b33c57d499eab29bb578441dfcdaa7408fd594e18945c2974c8dab07930ddc87.tar.gz" },
     { name = "websockets", specifier = ">=16.0" },
 ]
 
@@ -3788,18 +3788,25 @@ wheels = [
 
 [[package]]
 name = "stream-helper-core"
-version = "0.2.0"
-source = { url = "https://github.com/dj-kata/stream_helper_core/archive/aebee48771d006cf4210b1dea79a2eada668fb885787560f9a921759d6635ab3.tar.gz" }
-sdist = { hash = "sha256:bcfd6ff61403316eb07b40b574a7fdf5734777e5099ae5a845ae4dba718e8b43" }
+version = "0.3.0"
+source = { url = "https://github.com/dj-kata/stream_helper_core/archive/b33c57d499eab29bb578441dfcdaa7408fd594e18945c2974c8dab07930ddc87.tar.gz" }
+sdist = { hash = "sha256:e277fd7b21e5964f09f30611915293b052580e726b5c417b26f3a438ac345890" }
 
 [package.optional-dependencies]
 obs = [
     { name = "obsws-python" },
 ]
+qt = [
+    { name = "pyside6" },
+]
 spout = [
     { name = "numpy", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
     { name = "pyside6", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
     { name = "spoutgl", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
+]
+updates = [
+    { name = "packaging" },
+    { name = "requests" },
 ]
 websocket = [
     { name = "websockets" },
@@ -3809,11 +3816,14 @@ websocket = [
 requires-dist = [
     { name = "numpy", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'spout'", specifier = ">=1.26" },
     { name = "obsws-python", marker = "extra == 'obs'", specifier = ">=1.8,<2" },
+    { name = "packaging", marker = "extra == 'updates'", specifier = ">=24" },
     { name = "pyside6", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'spout'", specifier = ">=6.7" },
+    { name = "pyside6", marker = "extra == 'qt'", specifier = ">=6.7" },
+    { name = "requests", marker = "extra == 'updates'", specifier = ">=2.32.4,<3" },
     { name = "spoutgl", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'spout'", specifier = "==0.1.1" },
     { name = "websockets", marker = "extra == 'websocket'", specifier = ">=15" },
 ]
-provides-extras = ["websocket", "obs", "spout"]
+provides-extras = ["qt", "updates", "websocket", "obs", "spout"]
 
 [[package]]
 name = "striprtf"

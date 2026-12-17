@@ -56,9 +56,9 @@ class SpoutCapture:
         self._receiver = receiver
         return True
 
-    def stop(self):
+    def stop(self, *, timeout: float = 1.0):
         receiver = self._receiver
-        if receiver is not None and not receiver.stop():
+        if receiver is not None and not receiver.stop(timeout=timeout):
             self._start_error = "Spout受信スレッドを停止できませんでした"
             return False
         self._receiver = None

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 from PySide6.QtCore import QThread,QTimer,Qt,Signal
+from stream_helper_core.qt import QtRelay, QtShutdownPoll
 import traceback
 import datetime
 from pathlib import Path
@@ -331,7 +332,6 @@ class OfficialCsvImportWorker(QThread):
 
 class MainWindow(MainWindowUI):
     """メインウィンドウクラス - 制御ロジックを担当"""
-    songinfo_update_finished = Signal(bool, str)
     save_image_requested = Signal()
     manual_music_select_import_requested = Signal()
     bpim2_fetch_finished = Signal(object, object, str)
@@ -363,7 +363,8 @@ class MainWindow(MainWindowUI):
         )
         self.result_database.rival_manager = self.rival_manager
         self.screen_reader = ScreenReader()
-        self.songinfo_update_finished.connect(self.on_songinfo_update_finished)
+        self._songinfo_results = QtRelay(self)
+        self._songinfo_results.received.connect(self.on_songinfo_update_finished)
         
         # OBS接続マネージャーの初期化
         self.obs_manager = OBSWebSocketManager()
@@ -380,7 +381,7 @@ class MainWindow(MainWindowUI):
         self._obs_disconnected = False
         self._rival_shutdown_complete = False
         self.songinfo_update_thread = None
-        self.shutdown_retry_timer = None
+        self._shutdown_poll = None
         self._voice_obs_startup_checked = False
         self.random_lane_analysis = RandomLaneAnalysis(
             state_callback=self._on_random_lane_state,
@@ -522,15 +523,14 @@ class MainWindow(MainWindowUI):
     def _download_songinfo_update(self):
         try:
             count = download_latest_songinfo()
-            self.songinfo_update_finished.emit(
-                True, f"曲情報DBを更新しました ({count}譜面)"
-            )
+            self._songinfo_results.post((True, f"曲情報DBを更新しました ({count}譜面)"))
         except Exception:
             logger.error(f"曲情報DB更新エラー: {traceback.format_exc()}")
-            self.songinfo_update_finished.emit(False, "曲情報DBの更新に失敗しました")
+            self._songinfo_results.post((False, "曲情報DBの更新に失敗しました"))
 
-    def on_songinfo_update_finished(self, success: bool, message: str):
+    def on_songinfo_update_finished(self, result: tuple[bool, str]):
         """DL済みの曲情報DBを即座に再読込し、表示データへ反映"""
+        success, message = result
         if self._closing:
             logger.info("終了処理中のため曲情報DB更新の反映を省略しました")
             return
@@ -1775,6 +1775,7 @@ class MainWindow(MainWindowUI):
             event.ignore()
             return
         self._closing = True
+        self._songinfo_results.close()
         event.ignore()
         self.setEnabled(False)
         self.statusBar().showMessage("終了処理中...")
@@ -1798,7 +1799,7 @@ class MainWindow(MainWindowUI):
         self.remove_global_hotkeys()
         
         # OBS接続を切断（監視スレッドも停止）
-        self._obs_disconnected = self.obs_manager.disconnect()
+        self._obs_disconnected = self.obs_manager.disconnect(wait=False)
 
         # ウィンドウ位置を保存
         self.save_window_geometry()
@@ -1822,26 +1823,28 @@ class MainWindow(MainWindowUI):
         if hasattr(self.result_database, 'shutdown_servers'):
             self.result_database.shutdown_servers()
 
-        self.shutdown_retry_timer = QTimer(self)
-        self.shutdown_retry_timer.timeout.connect(self._finish_shutdown)
-        self.shutdown_retry_timer.start(100)
-        self._finish_shutdown()
+        self._shutdown_poll = QtShutdownPoll(self._shutdown_ready, self)
+        self._shutdown_poll.finished.connect(self._finish_shutdown)
+        self._shutdown_poll.failed.connect(self._retry_shutdown)
+        self._shutdown_poll.start()
 
-    def _finish_shutdown(self):
-        if not self._obs_disconnected:
-            if not self.obs_manager.is_monitor_stopped():
-                return
-            self._obs_disconnected = self.obs_manager.disconnect()
+    def _shutdown_ready(self) -> bool:
+        if not self._obs_disconnected and self.obs_manager.is_monitor_stopped():
+            self._obs_disconnected = self.obs_manager.disconnect(wait=False)
         if not self._rival_shutdown_complete:
             self._rival_shutdown_complete = self.rival_manager.shutdown()
-        if (
-            not self._obs_disconnected
-            or not self._rival_shutdown_complete
-            or not self.voice_guidance.is_finished()
-        ):
-            return
-        if self.shutdown_retry_timer is not None:
-            self.shutdown_retry_timer.stop()
+        return (
+            self._obs_disconnected
+            and self._rival_shutdown_complete
+            and self.voice_guidance.is_finished()
+        )
+
+    def _retry_shutdown(self, error: Exception):
+        logger.error("終了待ちでエラーが発生しました: %s", error)
+        # 完了済みの処理はやり直さず、停止確認だけを再試行する。
+        QTimer.singleShot(1000, self._shutdown_poll.start)
+
+    def _finish_shutdown(self):
         logger.info("アプリケーション終了")
         self._shutdown_complete = True
         self.close()
