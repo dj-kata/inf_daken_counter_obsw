@@ -6,8 +6,9 @@ from pathlib import Path
 import sys
 import time
 
-from PySide6.QtCore import QLibraryInfo, QRectF, QTime, Qt, QtMsgType, QUrl, QUrlQuery, qInstallMessageHandler
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
+from PySide6.QtCore import (QLibraryInfo, QRectF, QTime, Qt, QtMsgType, QUrl,
+                            QUrlQuery, qInstallMessageHandler)
+from PySide6.QtGui import QBitmap, QColor, QFont, QImage, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 
 from src.classes import detect_mode
@@ -252,23 +253,66 @@ def select_difficulty_lines(data):
     return [''.join(text for text, _color in row) for row in select_difficulty_rows(data)]
 
 
+# Windows 10 cannot exclude per-pixel-alpha windows from capture; use a color key there.
+_USE_COLOR_KEY = sys.platform == 'win32' and sys.getwindowsversion().platform_version[2] < 22000
+
+
 class OverlayWindow(QWidget):
-    def __init__(self):
+    COLOR_KEY = QColor(255, 0, 255)
+
+    def __init__(self, color_key_fallback=True):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
                          | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_TranslucentBackground)
+        self._color_key = color_key_fallback and _USE_COLOR_KEY
+        if not self._color_key:
+            self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setFocusPolicy(Qt.NoFocus)
         self._desktop_rect = None
         self._next_topmost_refresh = 0
         if sys.platform == 'win32':
+            if self._color_key:
+                self._apply_color_key()
             affinity = ctypes.windll.user32.SetWindowDisplayAffinity
             affinity.argtypes = (wintypes.HWND, wintypes.DWORD)
             affinity.restype = wintypes.BOOL
             # Keep overlays out of desktop/GDI captures used by OCR.
             if not affinity(int(self.winId()), 0x11):  # WDA_EXCLUDEFROMCAPTURE
                 logger.warning('Could not exclude game overlay from screen capture')
+
+    def _apply_color_key(self):
+        user32 = ctypes.windll.user32
+        hwnd = wintypes.HWND(int(self.winId()))
+        user32.SetWindowLongW(hwnd, -20, user32.GetWindowLongW(hwnd, -20) | 0x80000)  # WS_EX_LAYERED
+        user32.SetLayeredWindowAttributes(hwnd, 0xFF00FF, 0, 0x1)  # COLOR_KEY, LWA_COLORKEY
+
+    def paint_content(self, painter):
+        pass
+
+    def paintEvent(self, event):
+        if not self._color_key:
+            self.paint_content(QPainter(self))
+            return
+        # Draw the translucent design, flatten it on black and key out the empty pixels.
+        dpr = self.devicePixelRatioF()
+        layer = QImage(max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr)),
+                       QImage.Format_ARGB32_Premultiplied)
+        layer.setDevicePixelRatio(dpr)
+        layer.fill(Qt.transparent)
+        painter = QPainter(layer)
+        self.paint_content(painter)
+        painter.end()
+        layer.setDevicePixelRatio(1)
+        flat = QImage(layer.size(), QImage.Format_RGB32)
+        flat.fill(Qt.black)
+        painter = QPainter(flat)
+        painter.drawImage(0, 0, layer)
+        painter.setClipRegion(QRegion(flat.rect()) - QRegion(QBitmap.fromImage(layer.createAlphaMask())))
+        painter.fillRect(flat.rect(), self.COLOR_KEY)
+        painter.end()
+        flat.setDevicePixelRatio(dpr)
+        QPainter(self).drawImage(0, 0, flat)
 
     def present(self, rect):
         geometry_changed = self._desktop_rect != rect
@@ -284,6 +328,8 @@ class OverlayWindow(QWidget):
             self.resize(max(1, round(rect[2] / dpr)), max(1, round(rect[3] / dpr)))
         if needs_show:
             self.show()
+            if self._color_key:
+                self._apply_color_key()
         if sys.platform == 'win32':
             now = time.monotonic()
             if not (geometry_changed or needs_show or now >= self._next_topmost_refresh):
@@ -323,8 +369,7 @@ class RivalImageOverlay(OverlayWindow):
         self.strip_height = placements[-1].y - first.y + height
         self.present(scaled_rect((first.x, first.y, width, self.strip_height), bbox))
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
+    def paint_content(self, painter):
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         painter.scale(self.width() / ICON_SIZE[0], self.height() / self.strip_height)
         for item, pixmap in zip(self.placements, self.pixmaps):
@@ -342,8 +387,7 @@ class RandomLaneOverlay(OverlayWindow):
             self.layout_text = layout
             self.update()
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
+    def paint_content(self, painter):
         # Same panel/key geometry as the original, with this app's lane colors.
         painter.scale(self.width() / 470, self.height() / 96)
         painter.fillRect(QRectF(0, 0, 470, 96), QColor('#171717'))
@@ -360,8 +404,7 @@ class RandomLaneOverlay(OverlayWindow):
 
 
 class MissingChartOverlay(OverlayWindow):
-    def paintEvent(self, event):
-        painter = QPainter(self)
+    def paint_content(self, painter):
         painter.setRenderHint(QPainter.Antialiasing)
         painter.scale(self.width() / MISSING_CHART_RECT[2], self.height() / MISSING_CHART_RECT[3])
         rect = QRectF(2, 2, MISSING_CHART_RECT[2] - 4, MISSING_CHART_RECT[3] - 4)
@@ -384,8 +427,7 @@ class SelectionDifficultyOverlay(OverlayWindow):
             self.rows = rows
             self.update()
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
+    def paint_content(self, painter):
         painter.setRenderHint(QPainter.Antialiasing)
         painter.scale(self.width() / SELECT_DIFFICULTY_RECT[2],
                       self.height() / SELECT_DIFFICULTY_RECT[3])
@@ -428,8 +470,7 @@ class DailyStatsOverlay(OverlayWindow):
         if changed:
             self.update()
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
+    def paint_content(self, painter):
         painter.setRenderHint(QPainter.Antialiasing)
         panel_width, stats_height = DAILY_STATS_SIZE
         clock_height = DAILY_STATS_CLOCK_HEIGHT if self.show_clock else 0
@@ -473,7 +514,7 @@ class HtmlLogOverlay(OverlayWindow):
             paths = configure_frozen_webengine(Path(sys.executable).parent)
             logger.info('Qt WebEngine runtime: %s', paths)
         validate_webengine_version(QLibraryInfo.version().toString())
-        super().__init__()
+        super().__init__(color_key_fallback=False)
         # Do not start Chromium or load its libraries while overlays are disabled
         # or when only the native RANDOM panel is enabled.
         from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineProfile,
