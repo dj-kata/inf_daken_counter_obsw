@@ -151,7 +151,7 @@ class PosMusicSelectScreen:
     IS_SELECT_2P = (1422, 1000, 1422 + 27, 1000 + 27)
     HASH_SELECT  = '007e7e5e5a7e7c00'
 
-    IS_SELECT_KB_1P = (60, 980, 60 + 34, 980 + 47)
+    IS_SELECT_KB_1P = (28, 978, 28 + 34, 978 + 47)
     IS_SELECT_KB_2P = (1860, 980, 1860 + 34, 980 + 47)
     HASH_SELECT_KB  = '003c3c3c3c3c3c00'
 
