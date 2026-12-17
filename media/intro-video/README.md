@@ -47,7 +47,8 @@ Remotion Studio で **DakenCounter** を選びます。別のターミナルか�
 
 - `src/scenes.ts`：章の順番、尺、見出し、本文、補足。改行は明示的です。変更後は文字の収まりをチェックします。
 - `src/Capture.tsx`：差し替え対象・対応形式・全画面に広げるタイミング（`expandAt` / `expandFrames`、単位はフレーム）。
-- `src/Examples.tsx`：架空の曲・数値を使った図解。`src/Setup.tsx`：アプリ画面のクローズアップと操作ガイド。
+- `src/songExamples.ts`：実在の曲・譜面と、説明用に作ったスコア。
+- `src/Examples.tsx`：選曲・プレー・リザルト・OBS・スコア比較・スマホ表示の図解。`src/Setup.tsx`：アプリ画面のクローズアップと操作ガイド。
 - `src/graphics.tsx`、`src/Page.tsx`：冒頭・末尾、共通のレイアウト、場面転換。QRコードのリンクを変更するときは `public/releases.png` を更新します。
 - `src/index.tsx`：コンポジションと音量。BGMは `public/score.mp3` を同梱。120 BPM、4拍子で8秒が4小節です。尺を変更した場合はBGMと [概要欄案](description.txt) の時刻も調整してください。
 

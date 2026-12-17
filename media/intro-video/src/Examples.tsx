@@ -1,5 +1,6 @@
 import React from 'react';
 import { AbsoluteFill } from 'remotion';
+import { bestScore, exampleChart, exampleResults, exampleRivalScores, latestScore } from './songExamples';
 import { CYAN, INK, LILAC, LIME, ORANGE, PAPER } from './scenes';
 import { clamp, digits, enter, Eyebrow, num, pos, rise, Text, two } from './graphics';
 
@@ -8,24 +9,17 @@ const white = PAPER;
 const secondary = '#C3C9DA';
 const dark = '#151F32';
 
-const sample: [string, number, string][] = [
-  ['First Light', 2541, 'RANDOM'],
-  ['Night Train', 2826, 'MIRROR'],
-  ['Tap / Return', 2734, 'RANDOM'],
-  ['Afterimage', 3016, 'OFF'],
-];
-
 const SongList = ({ f }: { f: number }) => (
   <>
     <Text size={36} color={white} style={{ ...pos(53, 75) }}>
       本日のプレーログ
     </Text>
     <div style={{ ...pos(53, 143), width: 950 }}>
-      {sample.map(([song, n, opt], i) => {
-        const highlight = i === 2 ? rise(f, 46, 16) : 0;
+      {exampleResults.map(({ title, chart, score, option }, i) => {
+        const highlight = title === exampleChart.title ? rise(f, 46, 16) : 0;
         return (
           <div
-            key={song}
+            key={title}
             style={{
               ...enter(f, 4 + i * 5),
               position: 'relative',
@@ -43,17 +37,18 @@ const SongList = ({ f }: { f: number }) => (
               {two(i + 1)}
             </Text>
             <Text size={39} color={highlight > 0.35 ? INK : white} style={{ position: 'relative' }}>
-              {song}
+              {title}
+              <span style={{ marginLeft: 19, fontSize: 21, opacity: 0.81 }}>{chart}</span>
             </Text>
             <Text size={40} color={highlight > 0.7 ? INK : LILAC} style={{ position: 'relative' }}>
-              {num(n)}
+              {num(score)}
             </Text>
             <Text
               size={27}
               color={highlight > 0.94 ? INK : secondary}
               style={{ position: 'relative', textAlign: 'right' }}
             >
-              {opt}
+              {option}
             </Text>
           </div>
         );
@@ -64,7 +59,7 @@ const SongList = ({ f }: { f: number }) => (
         選択中の譜面
       </Text>
       <Text size={34} color={LILAC}>
-        ☆12　｜　ノマゲ　地力 B　　ハード　地力 A
+        ☆{exampleChart.level}　｜　ノマゲ {exampleChart.clearRank}　　ハード {exampleChart.hardRank}
       </Text>
     </div>
   </>
@@ -128,7 +123,7 @@ const Playing = ({ f }: { f: number }) => {
 const Result = ({ f }: { f: number }) => (
   <>
     <Text size={36} color={white} style={{ ...pos(53, 75) }}>
-      単曲ログ　 /　Tap / Return
+      単曲ログ　 /　{exampleChart.title}（{exampleChart.chart}）
     </Text>
     {['今回のスコア', '自己ベスト'].map((title, i) => (
       <div key={title} style={{ ...pos(53 + i * 475, 164), ...enter(f, 5 + i * 12) }}>
@@ -136,19 +131,19 @@ const Result = ({ f }: { f: number }) => (
           {title}
         </Text>
         <Text size={106} color={i === 1 ? LILAC : white} style={{ ...digits, letterSpacing: -3 }}>
-          {i === 1 ? '2,789' : '2,734'}
+          {num(i === 1 ? bestScore : latestScore)}
         </Text>
       </div>
     ))}
     <div style={{ ...pos(54, 395), width: 946, display: 'flex', gap: 20, alignItems: 'end' }}>
-      {[2534, 2650, 2617, 2730, 2728, 2676, 2789, 2734].map((n, i) => {
+      {exampleChart.recentScores.map((n, i) => {
         const height = ((n - 2440) / 355) * 95 * rise(f, 18 + i * 3);
         return (
           <div
             key={i}
             style={{ flex: 1, height: 140, display: 'flex', flexDirection: 'column', justifyContent: 'end' }}
           >
-            <div style={{ height, background: i === 6 ? LILAC : i === 7 ? white : '#4A5872' }} />
+            <div style={{ height, background: n === bestScore ? LILAC : n === latestScore ? white : '#4A5872' }} />
             <Text
               size={23}
               color={i > 5 ? white : secondary}
@@ -222,9 +217,9 @@ const Stream = ({ f }: { f: number }) => {
             {['本日のプレーログ', '累計打鍵数', '自己ベスト'][which]}
           </Text>
           {which === 0 ? (
-            sample.slice(0, 3).map(([name, n]) => (
+            exampleResults.slice(0, 3).map(({ title, score }) => (
               <div
-                key={name}
+                key={title}
                 style={{
                   display: 'flex',
                   justifyContent: 'space-between',
@@ -235,14 +230,14 @@ const Stream = ({ f }: { f: number }) => {
                   borderTop: '1px solid #6B7284',
                 }}
               >
-                <span>{name}</span>
-                <span>{n}</span>
+                <span>{title}</span>
+                <span>{num(score)}</span>
               </div>
             ))
           ) : (
             <>
               <Text size={74} color={white} style={{ ...digits, paddingLeft: 26 }}>
-                {which === 1 ? num(17233 + Math.floor((f - 54) * 0.5)) : '2,789'}
+                {which === 1 ? num(17233 + Math.floor((f - 54) * 0.5)) : num(bestScore)}
               </Text>
               <div style={{ margin: '16px 30px 0', height: 16, background: '#46556F' }}>
                 <div
@@ -253,6 +248,11 @@ const Stream = ({ f }: { f: number }) => {
                   }}
                 />
               </div>
+              {which === 2 && (
+                <Text size={23} color={secondary} style={{ ...digits, padding: '19px 29px 0' }}>
+                  {exampleChart.title} ({exampleChart.chart})
+                </Text>
+              )}
             </>
           )}
         </div>
@@ -269,7 +269,9 @@ export const Example = ({ id, f }: { id: string; f: number }) => (
     <div style={{ ...pos(53, 27), display: 'flex', alignItems: 'center', gap: 15 }}>
       <div style={{ background: id === 'stream' ? LIME : LILAC, width: 12, height: 12 }} />
       <Eyebrow color={secondary} style={{ fontSize: 22, letterSpacing: 1.4 }}>
-        図解・サンプル値　 /　実際のプレー映像ではありません
+        {id === 'play'
+          ? '図解　 /　打鍵数・レーン配置はサンプル'
+          : '図解　 /　曲名・譜面は実在、スコア・履歴はサンプル'}
       </Eyebrow>
     </div>
     {id === 'select' && <SongList f={f} />}
@@ -282,14 +284,14 @@ export const Example = ({ id, f }: { id: string; f: number }) => (
 export const Scores = ({ f }: { f: number }) => (
   <>
     <Text size={33} style={{ ...pos(54, 41) }} color={INK}>
-      Tap / Return　｜　スコア比較
+      {exampleChart.title} ({exampleChart.chart})　｜　スコア比較
     </Text>
     <div style={{ ...pos(54, 123) }}>
       {(
         [
-          ['ライバル A', 2831, LILAC],
-          ['自分', 2789, ORANGE],
-          ['ライバル B', 2701, CYAN],
+          ['ライバル A', exampleRivalScores[0], LILAC],
+          ['自分', bestScore, ORANGE],
+          ['ライバル B', exampleRivalScores[1], CYAN],
         ] as const
       ).map(([name, n, color], i) => (
         <div key={name} style={{ marginBottom: 27, width: 950, ...enter(f, 5 + i * 7) }}>
@@ -317,7 +319,7 @@ export const Scores = ({ f }: { f: number }) => (
         比較イメージ・サンプル値
       </Text>
       <Text size={35} style={enter(f, 55)}>
-        ライバル A まで、あと 42 点。
+        ライバル A まで、あと {exampleRivalScores[0] - bestScore} 点。
       </Text>
     </div>
   </>
@@ -350,21 +352,21 @@ export const Mobile = ({ f }: { f: number }) => (
           <Eyebrow color={CYAN}>TODAY</Eyebrow>
           <Text size={45}>プレー履歴</Text>
         </div>
-        {sample.map(([name, n, opt], i) => (
+        {exampleResults.map(({ title, chart, score, option }, i) => (
           <div
-            key={name}
+            key={title}
             style={{ ...enter(f, 15 + i * 7), padding: '16px 26px', borderBottom: '2px solid #D6DACE' }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <Text size={30} style={digits}>
-                {name}
+                {title}
               </Text>
               <Text size={30} style={digits}>
-                {num(n)}
+                {num(score)}
               </Text>
             </div>
             <Text size={21} color="#4D5971" style={{ ...digits, marginTop: 6 }}>
-              {opt}
+              {chart}　/　{option}
             </Text>
           </div>
         ))}
