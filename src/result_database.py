@@ -163,6 +163,9 @@ class ResultDatabase:
         self.database = SQLiteDatabase(self.storage_path)
         self._persisted_rows = {}
         self._database_lock = threading.RLock()
+        self.revision = 0
+        self.current_history = None
+        self._history_cache = None
 
         # WebSocketサーバー関連の初期化
         self.config = config
@@ -338,7 +341,6 @@ class ResultDatabase:
         """本日の更新データをWebSocketで配信"""
         return self.get_today_updates_data(start_time)
 
-    @_ws_broadcast("update_history_cursong_data", return_data=True)
     def broadcast_history_cursong_data(
         self,
         title: str,
@@ -350,9 +352,31 @@ class ResultDatabase:
         regularspeed: bool = False,
     ):
         """履歴データをWebSocketで配信し、選曲オーバーレイでも使えるよう返す。"""
-        return self.get_history_cursong_data(
-            title, style, difficulty, battle, playspeed, allscratch, regularspeed
-        )
+        if not title or style is None or difficulty is None:
+            return None
+        args = (title, style, difficulty, battle, playspeed, allscratch, regularspeed)
+        settings = tuple(getattr(self.config, name, False) for name in (
+            "include_legacy_v2_logs", "enable_katate_difficulty_display",
+            "enable_sp11_difficulty_display", "enable_sp_level_difficulty_display",
+        ))
+        rivals = getattr(self.rival_manager, "rivals", None)
+        key = (args, self.revision, settings, getattr(self.song_database, "revision", 0))
+        if self._history_cache:
+            old_key, old_rivals, paths, data, server = self._history_cache
+            if (key == old_key and old_rivals is rivals and server is self.ws_server
+                    and all(path.is_file() == available for path, available in paths.items())):
+                return data
+        try:
+            paths = {}
+            data = self.get_history_cursong_data(*args, image_paths=paths)
+            if self.ws_server is not None:
+                self.ws_server.update_history_cursong_data(data)
+            self.current_history = args
+            self._history_cache = (key, rivals, paths, data, self.ws_server)
+            return data
+        except Exception:
+            self._history_cache = None
+            logger.exception("履歴の作成・配信に失敗しました")
 
     @_ws_broadcast("update_today_stats_data")
     def broadcast_today_stats_data(self, start_time: int):
@@ -724,6 +748,8 @@ class ResultDatabase:
         return result
 
     def _load_database_rows(self):
+        self.revision += 1
+        self._history_cache = self.current_history = None
         rows = self.database.get_all_results()
         self.results = [self._row_to_result(row) for row in rows]
         self._persisted_rows = {
@@ -815,6 +841,8 @@ class ResultDatabase:
                     self.database.delete_results(deleted_ids)
                 for result, row_id in assigned:
                     result.id = row_id
+                if next_persisted != self._persisted_rows:
+                    self.revision += 1
                 self._persisted_rows = next_persisted
             except Exception:
                 logger.error(f"SQLite保存失敗:\n{traceback.format_exc()}")
@@ -1539,6 +1567,7 @@ class ResultDatabase:
         playspeed: float = None,
         allscratch: bool = False,
         regularspeed: bool = False,
+        *, image_paths=None,
     ) -> dict:
         """指定された曲のプレーログを辞書形式で返す。websocketでの送信用。"""
         chart_id = calc_chart_id(title, style, difficulty, battle=battle)
@@ -1778,6 +1807,10 @@ class ResultDatabase:
                 "opt": r.result.option.__str__() if r.result.option else "",
                 "lane_layout": getattr(r.result, "lane_layout", None),
             }
+            if image_paths is not None:
+                for path in (getattr(r.result, "image_path", None), self._cached_result_image(r.result)):
+                    if path:
+                        image_paths[Path(path)] = Path(path).is_file()
             image_url = self._mobile_result_image_url(r.result)
             if image_url:
                 item["image_url"] = image_url
@@ -2173,6 +2206,7 @@ class ResultDatabase:
             if not getattr(self.config, "result_image_cache_enabled", True):
                 return
             image.save(path, format="PNG", compress_level=1)
+            self._history_cache = None
             self._result_image_cache[timestamp] = path
             self.trim_result_image_cache()
 

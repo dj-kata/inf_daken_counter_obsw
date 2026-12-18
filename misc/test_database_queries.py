@@ -13,6 +13,19 @@ from src.result_database import ResultDatabase
 
 
 class DatabaseQueryTests(unittest.TestCase):
+    def test_history_repeated_and_invalid(self):
+        db = self.database
+        db.ws_server = Mock()
+        with patch.object(db, 'get_history_cursong_data', return_value={'counter_play_count': 2}) as make:
+            for _ in range(30):
+                self.assertEqual(db.broadcast_history_cursong_data('A', play_style.sp, difficulty.another),
+                                 {'counter_play_count': 2})
+            db.broadcast_history_cursong_data('A', play_style.sp, None)
+            self.assertEqual(make.call_count, 1)
+            self.assertEqual(db.ws_server.update_history_cursong_data.call_count, 1)
+            db.broadcast_history_cursong_data('A', play_style.sp, difficulty.another, False)
+            self.assertEqual(make.call_count, 2)
+
     def test_retry_after_insert_failure(self):
         db = self.database
         row = self._score('A', 123, 3, 100)

@@ -419,6 +419,7 @@ class MainWindow(MainWindowUI):
         '''最後に設定したオプション'''
         self.last_play_mode = None
         '''現在のプレーモード。playの先頭でセットし、その後の検出で使用。'''
+        self._last_import = None
         self._bpim2_fetching_keys = set()
         '''BPIM2取得中の譜面キー。選曲画面で同じ曲を連打しないためのガード。'''
         self._pending_select_bpim2_args = None
@@ -1216,6 +1217,8 @@ class MainWindow(MainWindowUI):
         # logger.info(f"モード変更: {old_mode.name} -> {new_mode.name}")
         if new_mode != detect_mode.select:
             self._select_overlay_data = {}
+            self._last_import = None
+            self.schedule_select_bpim2_fetch(None, None, None)
         
         # OBS制御トリガーの実行
         trigger_map = {
@@ -1342,10 +1345,11 @@ class MainWindow(MainWindowUI):
     def process_select_mode(self):
         """選曲画面での処理"""
         detailed_result = self.screen_reader.read_music_select_screen()
-        if not detailed_result:
+        result = getattr(detailed_result, "result", None)
+        if not result or not result.title or result.play_style is None or result.difficulty is None:
             self._select_overlay_data = {}
+            self.schedule_select_bpim2_fetch(None, None, None)
             return False
-        result = detailed_result.result
         if not getattr(detailed_result, 'music_select_difficulty_confirmed', False):
             self._select_overlay_data = {}
         else:
@@ -1394,6 +1398,17 @@ class MainWindow(MainWindowUI):
                 'sp_level_enabled': self.config.enable_sp_level_difficulty_display,
             }
         result.timestamp = 0 # 更新日は不明という扱いにする
+        db = self.result_database
+        if not self.config.enable_music_select_score_import:
+            self._last_import = None
+        elif getattr(detailed_result, "music_select_difficulty_confirmed", False):
+            if self._last_import != (db.revision, result):
+                saved = db.persist_one(result) == "saved"
+                self._last_import = (db.revision, result)
+                if saved:
+                    self.statusBar().showMessage(f"選曲画面から自己ベストを登録しました。 -> {result}", 10000)
+                    if self.score_viewer:
+                        self.score_viewer.refresh_data()
         history = self.result_database.broadcast_history_cursong_data(
             title=result.title, style=result.play_style, difficulty=result.difficulty
         )
@@ -1401,17 +1416,7 @@ class MainWindow(MainWindowUI):
             for key in ('counter_play_count', 'official_play_count', 'last_played_at'):
                 self._select_overlay_data[key] = history[key]
         self.schedule_select_bpim2_fetch(result.title, result.play_style, result.difficulty)
-        if not getattr(detailed_result, 'music_select_difficulty_confirmed', False):
-            return False
-        if not self.config.enable_music_select_score_import:
-            return False
-        # 自己べ登録
-        if self.result_database.add(result):
-            self.statusBar().showMessage(f"選曲画面から自己ベストを登録しました。 -> {result}", 10000)
-            self.result_database.save()
-            self.result_database.broadcast_history_cursong_data(title=result.title, style=result.play_style, difficulty=result.difficulty)
-            if self.score_viewer:
-                self.score_viewer.refresh_data()
+        return False
 
     def _parse_manual_chart(self, chart_text: str, fallback_style: play_style = None):
         """手動登録ダイアログの譜面表記を play_style / difficulty に変換する"""

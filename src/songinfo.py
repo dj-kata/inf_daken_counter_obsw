@@ -190,6 +190,7 @@ class SongDatabase:
             with bz2.BZ2File(dbfile, 'rb', compresslevel=9) as f:
                 self.songs = pickle.load(f)
             self._rebuild_lookup_keys()
+            self.revision = getattr(self, "revision", 0) + 1
         except Exception:
             logger.error(traceback.format_exc())
 
@@ -197,6 +198,7 @@ class SongDatabase:
         """曲情報をpklへ書き出す"""
         with bz2.BZ2File(dbfile, 'wb', compresslevel=9) as f:
             pickle.dump(self.songs, f)
+        self.revision = getattr(self, "revision", 0) + 1
 
     def __str__(self):
         '''全データを表示'''
