@@ -334,7 +334,6 @@
         }
 
         var ws = null;
-        var reconnectInterval = null;
         var activeWebSocketUrl = '';
 
         function escapeHtml(value) {
@@ -846,13 +845,6 @@
             activeWebSocketUrl = getWebSocketUrl();
             ws = new WebSocket(activeWebSocketUrl);
 
-            ws.onopen = function() {
-                if (reconnectInterval) {
-                    clearInterval(reconnectInterval);
-                    reconnectInterval = null;
-                }
-            };
-
             ws.onmessage = function(event) {
                 try {
                     var message = JSON.parse(event.data);
@@ -865,9 +857,7 @@
             };
 
             ws.onclose = function() {
-                if (!reconnectInterval) {
-                    reconnectInterval = setInterval(connectWebSocket, 3000);
-                }
+                setTimeout(connectWebSocket, 3000);
             };
 
             ws.onerror = function(error) {

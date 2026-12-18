@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>oraja_helper layout for streaming</title>
+    <link rel="stylesheet" href="../out/websocket.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
@@ -36,8 +37,6 @@
             --original-width: 1920;    /* 元ページの幅 */
             --original-height: 1080;   /* 元ページの高さ */
             --scale-method: fit;       /* fit | fill | exact */
-            --websocket-host: "";
-            --websocket-port: 8767;
             /* 0: オプション名、1: 履歴・本日結果をレーン番号で表示 */
             --show-lane-numbers: 0;
 
@@ -111,6 +110,14 @@
             justify-content: center;
             font-weight: bold;
             box-sizing: border-box;
+        }
+
+        #scaled-container-rivals {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            pointer-events: none;
         }
 
         /* ネオングロー効果 */
@@ -438,9 +445,13 @@
     <div class="container">
         <!-- 上段 -->
         <div class="top-section">
-            <!-- 左上：ゲーム画面エリア（完全透明） -->
+            <!-- 左上：ゲーム映像に重ねるリザルトのライバル画像 -->
             <div class="game-area">
-                <div class="game-inner" data-effect="neon-glow"></div>
+                <div class="game-inner" data-effect="neon-glow">
+                    <div id="scaled-container-rivals">
+                        <iframe class="scaled-iframe" id="scaled-iframe-rivals" title="リザルトのライバル画像" scrolling="no" tabindex="-1"></iframe>
+                    </div>
+                </div>
             </div>
             
             <!-- 右上：時計・コメントエリア -->
@@ -688,8 +699,12 @@
                 console.error(`${iframeId}: 読み込みエラー`);
             };
 
-            // ウィンドウリサイズ時に再スケーリング
-            window.addEventListener('resize', scaleIframe);
+            // OBSのカスタムCSSで枠のサイズだけが変わった場合も追従する
+            if (window.ResizeObserver) {
+                new ResizeObserver(scaleIframe).observe(container);
+            } else {
+                window.addEventListener('resize', scaleIframe);
+            }
 
             // 初期スケーリング
             scaleIframe();
@@ -723,6 +738,10 @@
                 // データ読み込み失敗時の処理
             });
         }
+
+        // ゲーム枠の内側に16:9の映像と同じ比率で重ねる
+        setupScaledIframe('scaled-iframe-rivals', 'scaled-container-rivals', 1920, 1080, 'fit');
+        document.getElementById('scaled-iframe-rivals').src = withWebSocketParams('./result_rival_images.html');
 
         // iframe制御とスケーリング設定
         $(function(){

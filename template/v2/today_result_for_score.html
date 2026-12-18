@@ -193,7 +193,6 @@
         <script>
         var isHard = 1;
         var ws = null;
-        var reconnectInterval = null;
 
         function getWebSocketPort() {
             var queryPort = parseInt(new URLSearchParams(window.location.search).get('websocket_port'), 10);
@@ -236,10 +235,6 @@
 
             ws.onopen = function() {
                 console.log('WebSocket接続成功');
-                if (reconnectInterval) {
-                    clearInterval(reconnectInterval);
-                    reconnectInterval = null;
-                }
             };
 
             ws.onmessage = function(event) {
@@ -255,9 +250,7 @@
 
             ws.onclose = function() {
                 console.log('WebSocket切断。3秒後に再接続します...');
-                if (!reconnectInterval) {
-                    reconnectInterval = setInterval(connectWebSocket, 3000);
-                }
+                setTimeout(connectWebSocket, 3000);
             };
 
             ws.onerror = function(error) {
