@@ -457,6 +457,7 @@ class SelectionDifficultyOverlay(OverlayWindow):
                 painter.setFont(font)
             painter.setPen(QColor(color))
             painter.drawText(QRectF(x, y, width, 23), align | Qt.AlignVCenter, text)
+            return font.pixelSize()
 
         draw('PLAY COUNT', 0, 3, count_width, 15, '#ce93d8')
         draw('LAST PLAYED', count_width, 3, date_width, 15, '#ce93d8')
@@ -465,9 +466,9 @@ class SelectionDifficultyOverlay(OverlayWindow):
             draw(label, 11, y, 52, 15, color, Qt.AlignLeft)
             draw(value, 64, y, 51, 21, align=Qt.AlignRight)
         date, _, clock = last_played.partition(' ')
-        draw(date, count_width, 26 if clock else 37, date_width, 19)
+        date_size = draw(date, count_width, 26 if clock else 37, date_width, 19)
         if clock:
-            draw(clock, count_width, 49, date_width, 21)
+            draw(clock, count_width, 49, date_width, date_size)
         painter.restore()
 
 
