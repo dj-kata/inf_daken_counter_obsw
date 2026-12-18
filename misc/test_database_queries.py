@@ -13,6 +13,19 @@ from src.result_database import ResultDatabase
 
 
 class DatabaseQueryTests(unittest.TestCase):
+    def test_retry_after_insert_failure(self):
+        db = self.database
+        row = self._score('A', 123, 3, 100)
+        with patch.object(db.database, 'delete_results', side_effect=OSError('full')):
+            with self.assertRaises(OSError):
+                db.persist_one(row)
+        self.assertFalse(db.results)
+        self.assertIsNone(getattr(row, 'id', None))
+        self.assertEqual(db.persist_one(row), 'saved')
+        db.load()
+        self.assertEqual(db.persist_one(row), 'duplicate')
+        self.assertEqual(len(db.results), 1)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

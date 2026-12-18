@@ -475,6 +475,28 @@ class ResultDatabase:
             result.lane_layout = getattr(previous, "lane_layout", None)
         self.results[index] = result
 
+    def persist_one(self, result):
+        """Return saved, duplicate or rejected. Storage failures propagate for retry."""
+        with self._database_lock:
+            before = self.results.copy()
+            original = vars(result).copy()
+            try:
+                if self.add(result):
+                    self.save()
+                    return "saved"
+                if result.detect_mode == detect_mode.result:
+                    for row in self.results:
+                        if row == result:
+                            saved = self._persisted_rows.get(getattr(row, "id", None))
+                            if saved and dict(self._result_to_row(row), sequence=saved["sequence"]) == saved:
+                                return "duplicate"
+                return "rejected"
+            except Exception:
+                self.results[:] = before
+                vars(result).clear()
+                vars(result).update(original)
+                raise
+
     def add(self, result: OneResult) -> bool:
         """リザルト登録用関数。chart_id情報を何も渡さなくても受ける(途中落ちのノーツ数保存用)
 
@@ -764,6 +786,7 @@ class ResultDatabase:
         with self._database_lock:
             try:
                 with self.database.transaction():
+                    assigned = []
                     current_ids = []
                     next_persisted = {}
                     next_sequence = max(
@@ -777,7 +800,7 @@ class ResultDatabase:
                             next_sequence += 1
                             values["sequence"] = next_sequence
                             row_id = self.database.insert_result(values)
-                            result.id = row_id
+                            assigned.append((result, row_id))
                         else:
                             values["sequence"] = self._persisted_rows[row_id]["sequence"]
                             if self._persisted_rows[row_id] != values:
@@ -786,6 +809,8 @@ class ResultDatabase:
                         next_persisted[row_id] = values
                     deleted_ids = set(self._persisted_rows) - set(current_ids)
                     self.database.delete_results(deleted_ids)
+                for result, row_id in assigned:
+                    result.id = row_id
                 self._persisted_rows = next_persisted
             except Exception:
                 logger.error(f"SQLite保存失敗:\n{traceback.format_exc()}")

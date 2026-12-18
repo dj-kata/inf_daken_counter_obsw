@@ -437,6 +437,10 @@ class MainWindow(MainWindowUI):
 
         # UI初期化
         self.init_ui()
+        self._pending_saves = {}
+        self._retry_action = self.menuBar().addAction("未保存の記録を再試行")
+        self._retry_action.setVisible(False)
+        self._retry_action.triggered.connect(self._retry_saves)
         self.game_overlay = GameOverlay(
             self.config,
             error_callback=lambda: self.statusBar().showMessage(self.ui.overlay.load_error, 10000),
@@ -681,6 +685,10 @@ class MainWindow(MainWindowUI):
     def switch_account(self, account_id):
         """プレーログ、ライバル情報、画像保存先を指定アカウントへ切り替える。"""
         if account_id == self.config.selected_account_id:
+            return
+        if self._pending_saves:
+            self.refresh_account_menu()
+            self.statusBar().showMessage("未保存の記録を再試行してから切り替えてください", 10000)
             return
         csv_worker = getattr(self, "_official_csv_worker", None)
         if self.current_mode in (detect_mode.play, detect_mode.result) or (
@@ -1242,20 +1250,15 @@ class MainWindow(MainWindowUI):
             self._pending_average_release = self.otoge_input_viewer_client.finish_play()
             self.random_lane_analysis.end_play()
 
-        if trigger == 'play_end': # プレー画面の終わりに実行
-            if self.current_judge and  self.current_judge.notes > 0:
-                result = self.screen_reader.read_play_screen(self.current_judge)
-                result.average_release = self._pending_average_release
-                self._apply_lane_layout_to_result(result)
-                self.result_database.add(result)
-                self.result_database.save()
-                self.result_database.broadcast_graph_data(self.start_time_with_offset)
-                self.result_database.broadcast_today_stats_data(self.start_time_with_offset)
-
-                # 統計情報の更新
-                self.play_count += 1
-                self.today_judge += self.current_judge
-                self.current_judge.reset()
+            if self.current_judge:
+                try:
+                    if self.current_judge.notes > 0:
+                        result = self.screen_reader.read_play_screen(self.current_judge)
+                        result.average_release = self._pending_average_release
+                        self._apply_lane_layout_to_result(result)
+                        self._persist_record(result)
+                finally:
+                    self.current_judge.reset()
 
         if trigger == 'result_start': # リザルト画面の先頭で実行
             self.result_pre = None # 1つ前の認識結果
@@ -1703,7 +1706,10 @@ class MainWindow(MainWindowUI):
     def process_result_mode(self):
         """リザルト画面での処理"""
         try:
-            if self._result_screen_handled:
+            if self._result_screen_handled or any(
+                detail is not None and row.timestamp == self.result_timestamp
+                for row, detail in self._pending_saves.values()
+            ):
                 return False
 
             detailed_result = self.screen_reader.read_result_screen()
@@ -1727,40 +1733,74 @@ class MainWindow(MainWindowUI):
                         elif self.current_option is not None and self.current_option.option_gauge is not None:
                             # ゲージを検出できていた場合、そのゲージにする
                             result.lamp = self.current_option.option_gauge.convert()
-                    # リザルトを保存
-                    if self.result_database.add(result):
-                        self.result_database.save()
-                        self.voice_guidance.personal_best(result)
-                        self.voice_guidance.announce('result_saved', 'リザルトを保存しました')
-                        if self.score_viewer:
-                            self.score_viewer.refresh_data()
-                        self.result_database.broadcast_today_updates_data(self.start_time_with_offset)
-                        self.result_database.broadcast_today_stats_data(self.start_time_with_offset)
-                        self.fetch_bpim2_async(detailed_result)
-
-                        # 全リザルトを一時保持し、条件に合うものだけファイルに保存する。
-                        detailed_result.result = result # best_bpなどはaddで付与されるので渡しておく
-                        if self.save_image(
-                            skip_no_update=self.config.autosave_image_mode == config_autosave_image.only_updates,
-                            detailed_result=detailed_result,
-                            cache_only=self.config.autosave_image_mode == config_autosave_image.invalid,
-                        ):
-                            self.last_saved_song = get_title_with_chart(result.title, result.play_style, result.difficulty)
-
-                    # xml更新
-                    self.result_database.broadcast_history_cursong_data(
-                        title=result.title
-                        ,style=result.play_style
-                        ,difficulty=result.difficulty
-                        ,battle=result.option.battle
-                        ,playspeed=result.playspeed
-                    )
-                    self._set_result_screen_handled(True)
-
+                    self._persist_record(result, detailed_result)
                 self.result_pre = result
         except Exception:
-            # logger.error(f"リザルト処理エラー: {traceback.format_exc()}")
-            pass
+            logger.exception("リザルト処理エラー")
+
+    def _retry_saves(self):
+        for result, detail in list(self._pending_saves.values()):
+            self._persist_record(result, detail)
+
+    def _persist_record(self, result, detail=None, attempt=0):
+        key = id(result)
+        try:
+            status = self.result_database.persist_one(result)
+        except Exception:
+            self._pending_saves[key] = (result, detail)
+            self._retry_action.setVisible(True)
+            self.statusBar().showMessage("記録が未保存です。メニューから再試行できます")
+            if attempt < 2:
+                def retry():
+                    if self._pending_saves.get(key) is pending:
+                        self._persist_record(result, detail, attempt + 1)
+                pending = self._pending_saves[key]
+                QTimer.singleShot(1000 << attempt, retry)
+            return
+
+        self._pending_saves.pop(key, None)
+        self._retry_action.setVisible(bool(self._pending_saves))
+        if status == "rejected":
+            return
+        current = (detail is not None and self.current_mode == detect_mode.result
+                   and result.timestamp == self.result_timestamp)
+        if current:
+            self._set_result_screen_handled(True)
+        if status != "saved":
+            return
+
+        def notify(fn, *args):
+            try:
+                fn(*args)
+            except Exception:
+                logger.exception("保存後の処理に失敗: %s", fn)
+
+        db = self.result_database
+        if detail is None:
+            self.play_count += 1
+            self.today_judge += result.judge
+            notify(db.broadcast_graph_data, self.start_time_with_offset)
+        else:
+            notify(db.broadcast_today_updates_data, self.start_time_with_offset)
+            notify(self.fetch_bpim2_async, detail)
+            if self.score_viewer:
+                notify(self.score_viewer.refresh_data)
+            if current:
+                notify(self.voice_guidance.personal_best, result)
+                notify(self.voice_guidance.announce, 'result_saved', 'リザルトを保存しました')
+                notify(self._save_current_image, detail)
+                notify(db.broadcast_history_cursong_data, result.title, result.play_style,
+                       result.difficulty, result.option.battle, result.playspeed)
+        notify(db.broadcast_today_stats_data, self.start_time_with_offset)
+
+    def _save_current_image(self, detailed_result):
+        if self.save_image(
+            skip_no_update=self.config.autosave_image_mode == config_autosave_image.only_updates,
+            detailed_result=detailed_result,
+            cache_only=self.config.autosave_image_mode == config_autosave_image.invalid,
+        ):
+            result = detailed_result.result
+            self.last_saved_song = get_title_with_chart(result.title, result.play_style, result.difficulty)
 
     def _reconcile_lane_chart_with_result(self, detailed_result):
         """リザルトの曲情報を今回と次回のレーン解析対象へ反映する。"""
