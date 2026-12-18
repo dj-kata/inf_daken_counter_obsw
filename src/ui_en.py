@@ -133,6 +133,7 @@ class UIText:
         today_results = "Today's play log (song selection)"
         missing_chart = 'Missing REGULAR chart warning (song selection)'
         chart_difficulty = 'Non-official difficulty display (song selection)'
+        chart_play_stats = 'Play count and last played (song selection)'
         daily_stats = "Today's plays, notes, and score rate"
         daily_stats_clock = 'Show clock (inside stats panel)'
         daily_stats_position = "Today's stats position:"

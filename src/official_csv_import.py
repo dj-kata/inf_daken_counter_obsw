@@ -429,6 +429,9 @@ class OfficialCsvImporter:
                             metadata_index = chart_result_indexes[key][-1]
                         updated = copy.copy(self.result_database.results[metadata_index])
                         updated.official_play_count = result.official_play_count
+                        # 自己ベストに変化がなくても、回数と一緒に最終プレー日時を反映する。
+                        if result.registered_at is not None:
+                            updated.registered_at = result.registered_at
                         self.result_database.results[metadata_index] = updated
                         metadata_updated = True
 

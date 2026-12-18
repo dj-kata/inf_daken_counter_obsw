@@ -21,7 +21,7 @@ if __name__ == '__main__':
     # rdb = ResultDatabase(config = config)
     reader = ScreenReader()
     # for f in glob.glob('debug/gc553/*.png'):
-    for f in glob.glob('debug/gc553/select*.png'):
+    for f in sys.argv[1:] or glob.glob('debug/gc553/select*.png'):
     # for f in glob.glob('debug/result/*.png'):
         # logger.info(f'file={f}')
         reader.update_screen_from_file(f)

@@ -218,6 +218,7 @@ class OfficialCsvCorrectionTests(unittest.TestCase):
         plan = OfficialCsvImporter(db).build_plan([official], play_style.sp)
 
         self.assertEqual(plan.results[0].official_play_count, 37)
+        self.assertIsNone(plan.results[0].registered_at)
 
     def test_select_result_gets_registration_time_when_created(self):
         before = int(time.time())
@@ -396,10 +397,12 @@ class OfficialCsvCorrectionTests(unittest.TestCase):
 
         existing = make_result()
         existing.official_play_count = 12
+        existing.registered_at = 1234567890
         imported_result = make_result()
         imported_result.detect_mode = detect_mode.select
         imported_result.timestamp = 0
         imported_result.official_play_count = 37
+        imported_result.registered_at = 1234567990
         db = FakeDatabase(existing)
         importer = OfficialCsvImporter(db)
 
@@ -411,6 +414,7 @@ class OfficialCsvCorrectionTests(unittest.TestCase):
         self.assertEqual(second.skipped, 1)
         self.assertEqual(len(db.results), 1)
         self.assertEqual(db.results[0].official_play_count, 37)
+        self.assertEqual(db.results[0].registered_at, 1234567990)
 
     def test_history_play_counts_separate_counter_and_official(self):
         played = make_result()
@@ -422,8 +426,12 @@ class OfficialCsvCorrectionTests(unittest.TestCase):
         db.config = None
         details = [SimpleNamespace(result=played), SimpleNamespace(result=official)]
 
-        self.assertEqual(db._get_history_play_counts(details), (1, 37))
-        self.assertEqual(db._get_history_play_counts(details, battle=True), (1, None))
+        stats = db._get_history_play_stats(details)
+        self.assertEqual(stats["counter_play_count"], 1)
+        self.assertEqual(stats["official_play_count"], 37)
+        battle = db._get_history_play_stats(details, battle=True)
+        self.assertEqual(battle["counter_play_count"], 1)
+        self.assertIsNone(battle["official_play_count"])
 
     def test_zero_score_played_chart_can_be_registered(self):
         db = ResultDatabase.__new__(ResultDatabase)

@@ -422,25 +422,11 @@ class ScreenReader:
         Returns:
             bool: 選曲画面であればTrue
         """
-        ret = False
         img = self.screen.original
-
-        hash_target = imagehash.hex_to_hash(PosMusicSelectScreen.HASH_SELECT)
-        img_1p = img.crop(PosMusicSelectScreen.IS_SELECT_1P)
-        h_1p = imagehash.average_hash(img_1p)
-        img_2p = img.crop(PosMusicSelectScreen.IS_SELECT_2P)
-        h_2p = imagehash.average_hash(img_2p)
-        ret = ((hash_target - h_1p) < 10) or ((hash_target - h_2p) < 10)
-        # キーボードプレイの場合
-        hash_target = imagehash.hex_to_hash(PosMusicSelectScreen.HASH_SELECT_KB)
-        img_1p = img.crop(PosMusicSelectScreen.IS_SELECT_KB_1P)
-        h_1p = imagehash.average_hash(img_1p)
-        img_2p = img.crop(PosMusicSelectScreen.IS_SELECT_KB_2P)
-        h_2p = imagehash.average_hash(img_2p)
-        ret |= ((hash_target - h_1p) < 10) or ((hash_target - h_2p) < 10)
-        #logger.debug(f"ret = {ret}")
-
-        return ret
+        for hash_select, area in PosMusicSelectScreen.select_guides():
+            if (imagehash.hex_to_hash(hash_select) - imagehash.average_hash(img.crop(area))) < 10:
+                return True
+        return False
 
     def is_result(self) -> bool:
         """リザルト画面かどうかを判定し、判定結果を返す
