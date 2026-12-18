@@ -67,3 +67,14 @@ python -m misc.update_sp11_difficulty
 保存済みHTMLの場所を変える場合、`update_db.py`では`--sp11-clear-html`と`--sp11-hard-html`、専用コマンドでは`--clear-html`と`--hard-html`でそれぞれ指定できます。Wiki側のブラウザ確認でオンライン取得できない場合は、ブラウザでノマゲ表・ハード表を保存して使用してください。
 
 DP非公式難易度表は `--download` 指定時にバージョン1から34までを取得します。上限は `--dp-unofficial-max-version` で変更できます。
+
+## 認識・配信の計測
+
+起動前に環境変数 `INFDC_PERF=1` を設定すると、約10秒ごとにログへ処理時間（ms）の中央値、p95、p99、最大値と件数を出力します。各項目の保持上限は直近4,096件です。通常は無効です。
+
+- `timer.interval` と `main_loop` で100msタイマーの実際の間隔と処理時間を比較します。
+- `spout.readback`、`spout.fallback`、`spout.rgb`、`spout.resize`、`spout.callback` を個別に確認します。`frame.reused` は前回と同じ画像を参照したときの画像の経過時間です。
+- `lane.first_event` はプレー開始から最初のレーン検出までの時間です。`db.rows` は検索で復元した行数、`history.reused` は履歴の再利用回数です。
+- `ws.json_bytes.*` は生成したJSONの圧縮前サイズです。`ws.send.*` は送信処理の時間です。OBSでの表示遅延は別途録画して確認してください。
+
+RANDOM配置認識を無効にした状態でのみ、`INFDC_SPOUT_HZ=15` または `20` でGPU読み戻しの上限を試せます。送信元の監視と新規フレーム通知がない場合の定期取得は継続します。環境変数を解除して再起動すると従来の頻度に戻ります。実機比較では同じ映像を使い、打鍵数、リザルト、配置、先頭イベント、OBS描画遅延を確認してください。
