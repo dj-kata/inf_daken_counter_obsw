@@ -104,6 +104,11 @@ class OBSWebSocketManager(QObject):
             self.direct_capture = None
 
         if self.is_spout_capture():
+            import os
+            rate = os.getenv("INFDC_SPOUT_HZ")
+            self.spout_capture.read_interval = (
+                1 / int(rate) if rate in ("15", "20") and not config.enable_random_lane_analysis else 0.0
+            )
             self.spout_capture.start(getattr(config, "spout_sender_name", "Spout_OBS_Filter"))
         else:
             self.spout_capture.stop()

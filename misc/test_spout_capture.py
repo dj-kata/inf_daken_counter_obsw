@@ -9,6 +9,23 @@ from src.spout_capture import FRAME_TIMEOUT, RETRY_INTERVAL, SpoutCapture
 
 
 class SpoutRecoveryTests(unittest.TestCase):
+    def test_read_limit_preserves_single_frame_pulse_and_waits(self):
+        self.capture.read_interval = 1 / 20
+        self.receiver.isFrameNew.side_effect = lambda: self.now <= 0.01
+        self.receiver.waitFrameSync.side_effect = lambda *args: self.advance(0.01)
+        times = []
+
+        def received(frame):
+            times.append(self.now)
+            if len(times) == 2:
+                self.capture._stop_event.set()
+
+        self.capture.set_frame_callback(received)
+        self.capture._receive()
+        self.assertAlmostEqual(times[1], 0.05)
+        self.assertEqual(self.receiver.waitFrameSync.call_count, 6)
+        self.assertEqual(self.gl.glGetTexImage.call_count, 2)
+
     def test_callback_error_keeps_receiver_and_latest_frame(self):
         frames = []
 

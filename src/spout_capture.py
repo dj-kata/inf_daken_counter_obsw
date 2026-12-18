@@ -32,6 +32,7 @@ class SpoutCapture:
     """Receive RGB frames on a worker thread without blocking the Qt loop."""
 
     def __init__(self, frame_callback=None):
+        self.read_interval = 0.0
         self.frame_callback = frame_callback
         self._thread = None
         self._stop_event = threading.Event()
@@ -242,7 +243,7 @@ class SpoutCapture:
                 while not self._stop_event.is_set():
                     began = perf.start()
                     result = receiver.receiveTexture(texture.value, GL_TEXTURE_2D, False, 0)
-                    perf.finish("spout.receive", began)
+                    perf.finish("spout.receive" if result else "spout.receive_failed", began)
                     is_connected = bool(receiver.isConnected())
                     width = int(receiver.getSenderWidth())
                     height = int(receiver.getSenderHeight())
@@ -314,14 +315,19 @@ class SpoutCapture:
                             self._generation += 1
                             self._latest_frame = None
                         texture_size = size
+                        last_read_at = None
+                        pending_new = False
                         continue
 
                     fallback_due = (
                         last_read_at is None
                         or now - last_read_at >= FALLBACK_FRAME_INTERVAL
                     )
-                    if result and pixels is not None and (is_frame_new or fallback_due):
-                        if not is_frame_new and not fallback_reported:
+                    # A new-frame flag can be a single pulse between read deadlines.
+                    pending_new |= bool(result and is_frame_new)
+                    due = last_read_at is None or now - last_read_at + 1e-9 >= self.read_interval
+                    if result and pixels is not None and due and (pending_new or fallback_due):
+                        if not pending_new and not fallback_reported:
                             logger.warning(
                                 "isFrameNewが検出できないため定期読み取りへ切り替えます"
                             )
@@ -335,7 +341,8 @@ class SpoutCapture:
                             GL_UNSIGNED_BYTE,
                             pixels.ctypes.data_as(ctypes.c_void_p),
                         )
-                        perf.finish("spout.readback", began)
+                        perf.finish("spout.readback" if pending_new else "spout.fallback", began)
+                        pending_new = False
                         began = perf.start()
                         rgb = pixels[:, :, :3]
                         if size != TARGET_SIZE:
