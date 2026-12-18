@@ -356,7 +356,9 @@ class OneResult:
             self.bp    = judge.bp
         self.lamp      = lamp
         self.timestamp = timestamp
-        if registered_at is None and getattr(self.detect_mode, 'name', None) == 'select':
+        # 日時が空の公式CSVに取り込み時刻を補うと最終プレー日時になってしまう。
+        if (registered_at is None and official_play_count is None
+                and getattr(self.detect_mode, 'name', None) == 'select'):
             registered_at = int(datetime.datetime.now().timestamp())
         self.registered_at = registered_at
         self.official_play_count = official_play_count

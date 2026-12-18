@@ -51,6 +51,7 @@ class Config:
         self.overlay_today_results = True
         self.overlay_missing_chart = True
         self.overlay_chart_difficulty = True
+        self.overlay_chart_play_stats = True
         self.overlay_daily_stats = True
         self.overlay_daily_stats_clock = False
         self.overlay_daily_stats_position = "top_left"
@@ -165,6 +166,7 @@ class Config:
                     self.overlay_today_results = config_data.get("overlay_today_results", True)
                     self.overlay_missing_chart = config_data.get("overlay_missing_chart", True)
                     self.overlay_chart_difficulty = config_data.get("overlay_chart_difficulty", True)
+                    self.overlay_chart_play_stats = config_data.get("overlay_chart_play_stats", True)
                     self.overlay_daily_stats = config_data.get("overlay_daily_stats", True)
                     self.overlay_daily_stats_clock = config_data.get("overlay_daily_stats_clock", False)
                     position = config_data.get("overlay_daily_stats_position", "top_left")
@@ -319,6 +321,7 @@ class Config:
             "overlay_today_results": self.overlay_today_results,
             "overlay_missing_chart": self.overlay_missing_chart,
             "overlay_chart_difficulty": self.overlay_chart_difficulty,
+            "overlay_chart_play_stats": self.overlay_chart_play_stats,
             "overlay_daily_stats": self.overlay_daily_stats,
             "overlay_daily_stats_clock": self.overlay_daily_stats_clock,
             "overlay_daily_stats_position": self.overlay_daily_stats_position,

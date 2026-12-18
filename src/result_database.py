@@ -96,19 +96,23 @@ def _mobile_result_image_id(index: int, result: OneResult) -> str:
     return f"{index}-{int(result.timestamp)}"
 
 
-def _ws_broadcast(ws_method_name: str):
-    """WebSocket配信用デコレータ。ws_serverがNoneなら何もしない。"""
+def _ws_broadcast(ws_method_name: str, *, return_data: bool = False):
+    """WebSocket配信用デコレータ。画面でも使うデータはサーバーの有無にかかわらず返す。"""
 
     def decorator(func):
         @functools.wraps(func)
         def wrapper(self, *args, **kwargs):
-            if self.ws_server is None:
+            if self.ws_server is None and not return_data:
                 return
+            data = None
             try:
                 data = func(self, *args, **kwargs)
-                getattr(self.ws_server, ws_method_name)(data)
+                if self.ws_server is not None:
+                    getattr(self.ws_server, ws_method_name)(data)
             except Exception as e:
                 logger.error(f"{func.__name__} エラー: {traceback.format_exc()}")
+            if return_data:
+                return data
 
         return wrapper
 
@@ -332,7 +336,7 @@ class ResultDatabase:
         """本日の更新データをWebSocketで配信"""
         return self.get_today_updates_data(start_time)
 
-    @_ws_broadcast("update_history_cursong_data")
+    @_ws_broadcast("update_history_cursong_data", return_data=True)
     def broadcast_history_cursong_data(
         self,
         title: str,
@@ -343,7 +347,7 @@ class ResultDatabase:
         allscratch: bool = False,
         regularspeed: bool = False,
     ):
-        """履歴データをWebSocketで配信"""
+        """履歴データをWebSocketで配信し、選曲オーバーレイでも使えるよう返す。"""
         return self.get_history_cursong_data(
             title, style, difficulty, battle, playspeed, allscratch, regularspeed
         )
@@ -1145,15 +1149,16 @@ class ResultDatabase:
 
         return play_counts
 
-    def _get_history_play_counts(
+    def _get_history_play_stats(
         self, results: List[DetailedResult], battle: bool = False
-    ) -> tuple[int, int | None]:
-        """HISTORY_CURSONG用の打鍵カウンタ内／公式CSVプレー回数を返す。"""
+    ) -> dict:
+        """単曲ログと選曲オーバーレイで共用する譜面別のプレー情報を返す。"""
         include_legacy_v2_logs = bool(
             self.config and getattr(self.config, "include_legacy_v2_logs", False)
         )
         counter_count = 0
         official_counts = []
+        last_played_at = 0
         for detail in results:
             result = detail.result
             if result.detect_mode == detect_mode.result or (
@@ -1162,13 +1167,19 @@ class ResultDatabase:
                 and result.timestamp != 0
             ):
                 counter_count += 1
+                last_played_at = max(last_played_at, result.timestamp or 0)
             official_count = getattr(result, "official_play_count", None)
-            if official_count is not None:
+            # DBxは公式CSVのDP譜面と別集計。通常の選曲登録の registered_at は
+            # プレー日時ではなく登録時刻なので、公式CSVの記録に限って参照する。
+            if not battle and official_count is not None:
                 official_counts.append(int(official_count))
+                last_played_at = max(last_played_at, result.registered_at or 0)
 
-        # DBxは公式CSVのDP譜面回数と対象が異なるため比較表示しない。
-        official_count = None if battle or not official_counts else max(official_counts)
-        return counter_count, official_count
+        return {
+            "counter_play_count": counter_count,
+            "official_play_count": max(official_counts, default=None),
+            "last_played_at": self._timestamp_text(last_played_at, "%Y/%m/%d %H:%M"),
+        }
 
     def get_graph_data(self, start_time: int, end_time: int | None = None) -> dict:
         """本日のノーツ数用データを辞書形式で返す"""
@@ -1505,9 +1516,7 @@ class ResultDatabase:
         results = self.search(
             title=title, style=style, difficulty=difficulty, battle=battle
         )
-        counter_play_count, official_play_count = self._get_history_play_counts(
-            results, battle=bool(battle)
-        )
+        play_stats = self._get_history_play_stats(results, battle=bool(battle))
         best_score = 0
         best_score_opt = None
         best_score_lane_layout = None
@@ -1615,8 +1624,7 @@ class ResultDatabase:
                 "best_score": 0,
                 "best_score_opt": "",
                 "battle": bool(battle),
-                "counter_play_count": counter_play_count,
-                "official_play_count": official_play_count,
+                **play_stats,
                 "items": [],
                 **_extract_songinfo_fields(songinfo),
             }
@@ -1673,8 +1681,7 @@ class ResultDatabase:
             "best_score_opt": best_score_opt.__str__() if best_score_opt else "",
             "best_score_lane_layout": best_score_lane_layout,
             "battle": bool(battle),
-            "counter_play_count": counter_play_count,
-            "official_play_count": official_play_count,
+            **play_stats,
         }
 
         if songinfo and hasattr(songinfo, "bpi_ave") and songinfo.bpi_ave:
