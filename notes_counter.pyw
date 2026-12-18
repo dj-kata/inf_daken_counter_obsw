@@ -337,7 +337,7 @@ class MainWindow(MainWindowUI):
     songinfo_update_finished = Signal(bool, str)
     save_image_requested = Signal()
     manual_music_select_import_requested = Signal()
-    bpim2_fetch_finished = Signal(object, object, str)
+    bpim2_fetch_finished = Signal(object, object, object)
     
     def __init__(self, config=None, updater=None):
         # 設定とデータベースの初期化
@@ -1455,7 +1455,8 @@ class MainWindow(MainWindowUI):
     def _bpim2_fetch_key(self, result: OneResult):
         if not result:
             return None
-        return (result.title, result.play_style, result.difficulty, result.score)
+        return (self.config.selected_account_id, self.result_database.database,
+                getattr(result, "id", None), result.title, result.play_style, result.difficulty, result.score)
 
     def fetch_bpim2_async(self, detailed_result: DetailedResult):
         """BPIM2取得をUIスレッドから逃がす。登録自体は待たせない。"""
@@ -1466,19 +1467,19 @@ class MainWindow(MainWindowUI):
         if key is None or key in self._bpim2_fetching_keys:
             return
         self._bpim2_fetching_keys.add(key)
-        account_id = self.config.selected_account_id
+        snapshot = copy.copy(detailed_result)
+        snapshot.result = copy.deepcopy(result)
 
         def worker():
+            detail = None
             try:
-                bpi_detail = detailed_result._get_bpim2_bpi_detail()
-                if bpi_detail and bpi_detail.source == 'bpim2' and bpi_detail.value is not None:
-                    self.bpim2_fetch_finished.emit(result, bpi_detail, account_id)
-                else:
-                    logger.debug(f"BPIM2 async fetch returned no value: {result}")
+                response = snapshot._get_bpim2_bpi_detail()
+                if response and response.source == 'bpim2':
+                    detail = response
             except Exception:
-                logger.debug(f"BPIM2 async fetch failed: {traceback.format_exc()}")
+                logger.exception("BPIM2取得に失敗")
             finally:
-                self._bpim2_fetching_keys.discard(key)
+                self.bpim2_fetch_finished.emit(snapshot.result, detail, key)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1524,23 +1525,20 @@ class MainWindow(MainWindowUI):
         if best_detail is not None:
             self.fetch_bpim2_async(best_detail)
 
-    def on_bpim2_fetch_finished(self, result: OneResult, bpi_detail, account_id):
+    def on_bpim2_fetch_finished(self, result: OneResult, bpi_detail, key):
         """バックグラウンド取得したBPIM2を保存・再配信する。"""
-        if account_id != self.config.selected_account_id:
-            logger.debug("切替前のアカウントに対するBPIM2取得結果を破棄しました")
+        self._bpim2_fetching_keys.discard(key)
+        if key != self._bpim2_fetch_key(result) or not bpi_detail or bpi_detail.value is None:
             return
-        if not result or not bpi_detail or bpi_detail.value is None:
+        db = self.result_database
+        try:
+            if not db.update_bpim2(key[1], result, bpi_detail):
+                return
+        except Exception:
+            logger.exception("BPIM2保存に失敗")
             return
-        result.bpim2 = bpi_detail.value
-        result.bpim2_arena_averages = bpi_detail.arena_averages
-        arena_count = len(bpi_detail.arena_averages or [])
-        logger.info(f"BPIM2 fetched: {result.title} {get_chart_name(result.play_style, result.difficulty)} score={result.score} bpi={bpi_detail.value:.2f} arena_averages={arena_count}")
-        self.result_database.save()
-        self.result_database.broadcast_history_cursong_data(
-            title=result.title,
-            style=result.play_style,
-            difficulty=result.difficulty,
-        )
+        if db.current_history and db.current_history[:3] == key[3:6]:
+            db.broadcast_history_cursong_data(*db.current_history)
         self.result_database.broadcast_today_updates_data(self.start_time_with_offset)
         self.result_database.broadcast_today_stats_data(self.start_time_with_offset)
         if self.score_viewer:

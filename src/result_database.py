@@ -501,6 +501,26 @@ class ResultDatabase:
             result.lane_layout = getattr(previous, "lane_layout", None)
         self.results[index] = result
 
+    def update_bpim2(self, storage, snapshot, detail):
+        """A search result is a detached copy. Only edit its original, unchanged row."""
+        with self._database_lock:
+            if storage is not self.database or getattr(snapshot, "id", None) is None:
+                return False
+            row = next((r for r in self.results if getattr(r, "id", None) == snapshot.id), None)
+            if row is None or row != snapshot:
+                return False
+            previous = row.bpim2, getattr(row, "bpim2_arena_averages", None)
+            updated = detail.value, detail.arena_averages
+            if previous == updated:
+                return False
+            row.bpim2, row.bpim2_arena_averages = updated
+            try:
+                self.save()
+            except Exception:
+                row.bpim2, row.bpim2_arena_averages = previous
+                raise
+            return True
+
     def persist_one(self, result):
         """Return saved, duplicate or rejected. Storage failures propagate for retry."""
         with self._database_lock:

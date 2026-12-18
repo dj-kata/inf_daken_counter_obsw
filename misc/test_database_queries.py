@@ -26,6 +26,18 @@ class DatabaseQueryTests(unittest.TestCase):
             db.broadcast_history_cursong_data('A', play_style.sp, difficulty.another, False)
             self.assertEqual(make.call_count, 2)
 
+    def test_detached_bpim2_update(self):
+        db = self.database
+        db.persist_one(self._score('A', 123, 3, 100))
+        row = db.search(title='A', style=play_style.sp, difficulty=difficulty.another)[0].result
+        self.assertIsNot(row, db.results[0])
+        detail = SimpleNamespace(value=12.5, arena_averages=[dict(rank='A1', avg_ex_score=1800)])
+        self.assertFalse(db.update_bpim2(object(), row, detail))
+        self.assertTrue(db.update_bpim2(db.database, row, detail))
+        db.load()
+        self.assertEqual(db.results[0].bpim2, 12.5)
+        self.assertEqual(db.results[0].bpim2_arena_averages[0].avg_ex_score, 1800)
+
     def test_retry_after_insert_failure(self):
         db = self.database
         row = self._score('A', 123, 3, 100)
