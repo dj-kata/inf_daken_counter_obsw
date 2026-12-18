@@ -7,6 +7,7 @@ libraries. Container-only Chromium flags, if needed, belong in the invocation.
 import base64
 import json
 from pathlib import Path
+import tempfile
 import threading
 import time
 import unittest
@@ -116,6 +117,11 @@ class GameOverlayHtmlTests(unittest.TestCase):
         self.assertLessEqual(size[0], size[2] + 1)
         self.assertLessEqual(size[1], size[3] + 1)
 
+    def send_rival_images(self, *positions):
+        png = base64.b64encode(icon_png(Image.new('RGB', (40, 40), 'red'))).decode('ascii')
+        items = [{'x': x, 'y': y, 'png': png} for x, y in positions]
+        self.connections[-1].send(json.dumps({'type': 'rival_images', 'data': {'items': items}}))
+
     def test_rival_images_follow_positions_and_clear_on_empty_or_disconnect(self):
         path = Path(__file__).resolve().parents[1] / 'template' / 'result_rival_images.html'
         url = QUrl.fromLocalFile(str(path))
@@ -123,23 +129,68 @@ class GameOverlayHtmlTests(unittest.TestCase):
         self.window.present((0, 0, 1920, 1080))
         self.window.view.setUrl(url)
         self.wait_for(lambda: self.loaded and self.connections)
-        png = base64.b64encode(icon_png(Image.new('RGB', (40, 40), 'red'))).decode('ascii')
-
-        def send(items):
-            self.connections[-1].send(json.dumps({'type': 'rival_images', 'data': {'items': items}}))
 
         def bounds():
             return self.javascript("""Array.from(document.images,
                 i => [i.offsetLeft, i.offsetTop, i.naturalWidth, i.naturalHeight]).join(',')""")
 
-        send([{'x': 1801, 'y': 239, 'png': png}])
+        self.send_rival_images((1801, 239))
         self.wait_for(lambda: bounds() == '1801,239,116,128')
-        send([])
+        self.send_rival_images()
         self.wait_for(lambda: bounds() == '')
-        send([{'x': 461, 'y': 769, 'png': png}])
+        self.send_rival_images((461, 769))
         self.wait_for(lambda: bounds() == '461,769,116,128')
         self.connections[-1].close()
         self.wait_for(lambda: bounds() == '')
+
+    def test_whole_layout_fits_rival_images_inside_game_frame(self):
+        # Load only the two relevant views and point them at the isolated server.
+        root = Path(__file__).resolve().parents[1]
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        template = Path(temp.name) / 'template'
+        template.mkdir()
+        css = template.parent / 'out' / 'websocket.css'
+        css.parent.mkdir()
+        css.write_text(f':root {{ --websocket-port: {self.port}; }}', encoding='utf-8')
+        layout = template / 'whole_layout.html'
+        source = (root / 'template' / layout.name).read_text(encoding='utf-8')
+        layout.write_text(source.replace(
+            'https://ajax.googleapis.com/ajax/libs/jquery/3.6.0/jquery.min.js',
+            (root / 'export/jquery-3.6.4.min.js').as_uri()), encoding='utf-8')
+        rival = template / 'result_rival_images.html'
+        rival.write_bytes((root / 'template' / rival.name).read_bytes())
+
+        self.window.present((0, 0, 1920, 1080))
+        self.window.view.setUrl(QUrl.fromLocalFile(str(layout)))
+        self.wait_for(lambda: self.loaded and self.connections)
+
+        def fits(x, y):
+            return self.javascript(f"""(() => {{
+                const frame = document.querySelector('.game-inner iframe');
+                const icon = frame.contentDocument.images[0];
+                if (!icon || !icon.naturalWidth || icon.offsetLeft !== {x} || icon.offsetTop !== {y}) return false;
+                const game = document.querySelector('.game-inner');
+                const box = game.getBoundingClientRect();
+                const rect = frame.getBoundingClientRect();
+                const scale = Math.min(game.clientWidth / 1920, game.clientHeight / 1080);
+                return frame.clientWidth === 1920 && frame.clientHeight === 1080 &&
+                    Math.abs(rect.width - 1920 * scale) < 1 && Math.abs(rect.height - 1080 * scale) < 1 &&
+                    Math.abs(rect.left + rect.width / 2 - box.left - box.width / 2) < 1 &&
+                    Math.abs(rect.top + rect.height / 2 - box.top - box.height / 2) < 1;
+            }})()""")
+
+        self.send_rival_images((1801, 239))
+        self.wait_for(lambda: fits(1801, 239))
+        width = "document.querySelector('.game-inner iframe').getBoundingClientRect().width"
+        original_width = self.javascript(width)
+        self.javascript("document.documentElement.style.setProperty('--game-width', '70%')")
+        self.wait_for(lambda: self.javascript(width) < original_width)
+        self.send_rival_images((461, 769))
+        self.wait_for(lambda: fits(461, 769))
+        self.send_rival_images()
+        self.wait_for(lambda: self.javascript(
+            "document.querySelector('.game-inner iframe').contentDocument.images.length === 0"))
 
     def test_real_templates_receive_snapshots_live_updates_and_fit_all_rows(self):
         self.window.present(LOG_RECTS['song_history'])
