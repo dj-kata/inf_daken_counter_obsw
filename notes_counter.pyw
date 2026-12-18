@@ -1119,6 +1119,10 @@ class MainWindow(MainWindowUI):
         """画面取得ループ。通常認識は100msごとに実行する。"""
         if self._recognizing:
             return
+        server = self.result_database.ws_server
+        if server and server.start_error:
+            self.statusBar().showMessage(server.start_error, 30000)
+            server.start_error = None
         self._recognizing = True
         try:
             perf.finish("timer.interval", self._previous_tick)
@@ -1918,6 +1922,9 @@ class MainWindow(MainWindowUI):
         self._finish_shutdown()
 
     def _finish_shutdown(self):
+        thread = getattr(getattr(self, "result_database", None), "ws_thread", None)
+        if thread and thread.is_alive():
+            return
         if not self._obs_disconnected:
             if not self.obs_manager.is_monitor_stopped():
                 return

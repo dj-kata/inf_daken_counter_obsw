@@ -234,7 +234,6 @@ class ResultDatabase:
         self.ws_server = DataWebSocketServer(self.config.websocket_data_port)
         self.ws_server.start(self.ws_loop)
 
-        logger.info(f"WebSocketサーバー起動: ポート {self.config.websocket_data_port}")
 
     def _init_mobile_http_server(self):
         """スマホ向けHTTPサーバーを初期化。"""
@@ -288,18 +287,27 @@ class ResultDatabase:
         import asyncio
 
         asyncio.set_event_loop(self.ws_loop)
-        self.ws_loop.run_forever()
+        try:
+            self.ws_loop.run_forever()
+        finally:
+            self.ws_loop.close()
 
     def shutdown_servers(self):
         """サーバーを停止（アプリケーション終了時に呼び出す）"""
-        if self.ws_server:
-            self.ws_server.stop()
+        if self.ws_server and self.ws_loop:
+            def stopped(future):
+                try:
+                    future.result()
+                except Exception:
+                    logger.exception("WebSocket終了エラー")
+                finally:
+                    self.ws_loop.call_soon_threadsafe(self.ws_loop.stop)
+
+            self.ws_server.stop().add_done_callback(stopped)
         with self._mobile_api_lock:
             if self.mobile_http_server:
                 self.mobile_http_server.stop()
                 self.mobile_http_server = None
-        if self.ws_loop:
-            self.ws_loop.call_soon_threadsafe(self.ws_loop.stop)
         with self._result_image_cache_lock:
             self._result_image_cache.clear()
             self._result_image_cache_dir.cleanup()
@@ -3049,7 +3057,7 @@ class ResultDatabase:
             "last_played": data.get("last_played", ""),
             "opt": data.get("best_score_opt", ""),
         }
-        detail = dict(data)
+        detail = copy.deepcopy(data)
         detail["chart_id"] = chart_id
         detail["title"] = title
         if not detail.get("bpi_near_averages") and chart_id:
