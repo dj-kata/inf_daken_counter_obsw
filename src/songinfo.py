@@ -4,6 +4,7 @@ from .logger import get_logger
 logger = get_logger(__name__)
 import bz2, pickle
 import os
+import tempfile
 import urllib.request
 from typing import List, Dict
 import traceback
@@ -132,8 +133,11 @@ class SongDatabase:
         """曲情報(OneSongInfo)を格納するリスト.keyはchart_idとする。"""
         self.lookup_keys:Dict[tuple, str] = {}
         """軽微な表記差を吸収する検索用キーからchart_idへの索引。"""
-        self.load()
-        self.save()
+        self.revision = 0
+        if dbfile.exists():
+            self.load()
+        else:
+            self.save()
 
     def _rebuild_lookup_keys(self):
         """songinfo更新前のログ表記でも現在のsonginfoを引けるように索引を作る。"""
@@ -180,25 +184,34 @@ class SongDatabase:
     def add(self, songinfo:OneSongInfo):
         '''曲情報を追加'''
         self.songs[songinfo.chart_id] = songinfo
+        self.revision += 1
         lookup_key = calc_chart_lookup_key(songinfo.title, songinfo.play_style, songinfo.difficulty)
         if lookup_key:
             self.lookup_keys[lookup_key] = songinfo.chart_id
 
     def load(self):
         """pklファイルから曲情報を読み出す"""
+        previous = self.songs, self.lookup_keys
         try:
-            with bz2.BZ2File(dbfile, 'rb', compresslevel=9) as f:
+            with bz2.BZ2File(dbfile, 'rb') as f:
                 self.songs = pickle.load(f)
             self._rebuild_lookup_keys()
-            self.revision = getattr(self, "revision", 0) + 1
+            self.revision += 1
         except Exception:
-            logger.error(traceback.format_exc())
+            self.songs, self.lookup_keys = previous
+            logger.exception("曲情報の読込に失敗しました")
 
     def save(self):
-        """曲情報をpklへ書き出す"""
-        with bz2.BZ2File(dbfile, 'wb', compresslevel=9) as f:
-            pickle.dump(self.songs, f)
-        self.revision = getattr(self, "revision", 0) + 1
+        """Replace the file only after compression and close both succeed."""
+        with tempfile.NamedTemporaryFile(dir=dbfile.parent, delete=False) as stream:
+            tmp = Path(stream.name)
+        try:
+            with bz2.BZ2File(tmp, 'wb', compresslevel=9) as f:
+                pickle.dump(self.songs, f)
+            os.replace(tmp, dbfile)
+            self.revision += 1
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def __str__(self):
         '''全データを表示'''
