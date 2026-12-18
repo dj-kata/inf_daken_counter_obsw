@@ -14,14 +14,22 @@
   <script>
     const panel = document.getElementById('rivals');
     const params = new URLSearchParams(location.search);
+    let reportedError = false;
     function connect() {
       const css = getComputedStyle(document.documentElement);
+      // OBSのローカルファイル用ホスト名は配信サーバーの接続先には使えない。
+      const pageHost = location.hostname.toLowerCase() === 'absolute' ? '' : location.hostname;
       const host = params.get('websocket_host') ||
         css.getPropertyValue('--websocket-host').trim().replace(/['"]/g, '') ||
-        location.hostname || '127.0.0.1';
+        pageHost || '127.0.0.1';
       const port = parseInt(params.get('websocket_port') ||
         css.getPropertyValue('--websocket-port'), 10) || 8767;
       const ws = new WebSocket(`ws://${host}:${port}`);
+      ws.onopen = () => { reportedError = false; };
+      ws.onerror = () => {
+        if (!reportedError) console.error('ライバル画像のWebSocketに接続できません。再接続します。');
+        reportedError = true;
+      };
       ws.onmessage = event => {
         const message = JSON.parse(event.data);
         if (message.type !== 'rival_images') return;

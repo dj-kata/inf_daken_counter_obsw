@@ -669,7 +669,6 @@
 
     // --- WebSocket ---
     var ws = null;
-    var reconnectInterval = null;
     var snapshotRequestInterval = null;
     var activeWebSocketUrl = '';
 
@@ -684,10 +683,6 @@
         ws = new WebSocket(activeWebSocketUrl);
 
         ws.onopen = function() {
-            if (reconnectInterval) {
-                clearInterval(reconnectInterval);
-                reconnectInterval = null;
-            }
             requestSnapshot();
             if (snapshotRequestInterval) {
                 clearInterval(snapshotRequestInterval);
@@ -713,9 +708,7 @@
         ws.onerror = function() {};
 
         ws.onclose = function() {
-            if (!reconnectInterval) {
-                reconnectInterval = setInterval(connectWebSocket, 3000);
-            }
+            setTimeout(connectWebSocket, 3000);
         };
     }
 
