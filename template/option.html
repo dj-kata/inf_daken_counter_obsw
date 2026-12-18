@@ -255,7 +255,7 @@
         }
 
         function getWebSocketUrl() {
-            return `ws://${getWebSocketHost()}:${getWebSocketPort()}`;
+            return `ws://${getWebSocketHost()}:${getWebSocketPort()}/?topics=option`;
         }
 
         let ws = null;
