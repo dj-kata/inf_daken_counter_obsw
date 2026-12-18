@@ -419,6 +419,7 @@ class RandomLaneAnalysis:
 
     @_synchronized
     def start_play(self, *, title, style, difficulty, level, play_mode):
+        self._first_event_start = perf.start()
         self._reset_session(clear_result_layout=True)
         self._play_context = None
         if not self.enabled:
@@ -543,6 +544,10 @@ class RandomLaneAnalysis:
             return
         detector = self.detectors[self.side]
         event_no, lanes = detector.detect(rgb[:, :, :3])
+        if lanes and perf.enabled:
+            perf.count("lane.events")
+            perf.finish("lane.first_event", self._first_event_start)
+            self._first_event_start = 0
         if self.mode in ("analyze", "observe"):
             self._observation_frame += 1
             if lanes:

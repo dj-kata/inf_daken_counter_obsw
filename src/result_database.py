@@ -304,7 +304,9 @@ class ResultDatabase:
                 finally:
                     self.ws_loop.call_soon_threadsafe(self.ws_loop.stop)
 
-            self.ws_server.stop().add_done_callback(stopped)
+            if not getattr(self, "_ws_shutdown_requested", False):
+                self._ws_shutdown_requested = True
+                self.ws_server.stop().add_done_callback(stopped)
         with self._mobile_api_lock:
             if self.mobile_http_server:
                 self.mobile_http_server.stop()
@@ -374,6 +376,7 @@ class ResultDatabase:
             old_key, old_rivals, paths, data, server = self._history_cache
             if (key == old_key and old_rivals is rivals and server is self.ws_server
                     and all(path.is_file() == available for path, available in paths.items())):
+                perf.count("history.reused")
                 return data
         try:
             paths = {}
@@ -835,10 +838,9 @@ class ResultDatabase:
     @perf.timed
     def _query_result_objects(self, **conditions):
         """SQLite検索結果をOneResultへ変換する。"""
-        return [
-            self._row_to_result(row)
-            for row in self.database.query_results(**conditions)
-        ]
+        rows = self.database.query_results(**conditions)
+        perf.count("db.rows", len(rows))
+        return [self._row_to_result(row) for row in rows]
 
     def _migrate_v3_pickle(self):
         if self.database.get_metadata("v3_pickle_migrated") == "1":

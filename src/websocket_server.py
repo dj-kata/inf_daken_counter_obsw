@@ -43,6 +43,8 @@ class Pending:
             key = self.lane_seq
             if sum(isinstance(k, int) for k in self.items) >= 16 and key not in self.items:
                 return False
+        if key in self.items and perf.enabled:
+            perf.count("ws.coalesced." + topic)
         self.items[key] = (topic, data, message)
         return True
 
@@ -95,6 +97,8 @@ class DataWebSocketServer:
     def _deliver(self, topic, data):
         if self._stopping:
             return
+        if perf.enabled:
+            perf.count("ws.generated." + topic)
         setattr(self, self._attribute(topic), data)
         self._encoded.pop(topic, None)
         for client in tuple(self.clients):
@@ -105,13 +109,18 @@ class DataWebSocketServer:
         if topic not in self._encoded:
             try:
                 self._encoded[topic] = json.dumps({"type": topic, "data": data})
+                if perf.enabled:
+                    perf.count("ws.json_bytes." + topic, len(self._encoded[topic]))
             except (TypeError, ValueError):
                 logger.exception("WebSocket JSON変換失敗: %s", topic)
                 return
-        queue = self._queues.setdefault(client, Pending())
+        if client not in self._queues:
+            self._queues[client] = Pending()
+        queue = self._queues[client]
         if not queue.put(topic, data, self._encoded[topic]):
             self.clients.discard(client)
             queue.items.clear()
+            perf.count("ws.overflow")
             logger.warning("RANDOM配置の送信待ち上限を超過。接続を終了します")
             # The sole writer closes after its current bounded send.
         if client not in self._writers:
@@ -128,6 +137,7 @@ class DataWebSocketServer:
             if client not in self.clients:
                 await client.close(code=1013)
         except Exception:
+            perf.count("ws.send_failed")
             logger.warning("WebSocket送信失敗: %s", topic, exc_info=True)
             self.clients.discard(client)
             if isinstance(client, websockets.ServerConnection):
