@@ -33,7 +33,6 @@ import copy
 import os
 import threading
 import json
-import time
 
 try:
     import keyboard
@@ -442,6 +441,7 @@ class MainWindow(MainWindowUI):
         # UI初期化
         self.init_ui()
         self._pending_saves = {}
+        self._play_sequence = 0
         self._retry_action = self.menuBar().addAction("未保存の記録を再試行")
         self._retry_action.setVisible(False)
         self._retry_action.triggered.connect(self._retry_saves)
@@ -1149,7 +1149,6 @@ class MainWindow(MainWindowUI):
             # モードが変わった場合のイベント処理
             if new_mode != self.current_mode:
                 self.on_mode_changed(self.current_mode, new_mode)
-                self.current_mode = new_mode
 
             # 各モードでの処理
             if self.current_mode == detect_mode.select:
@@ -1243,11 +1242,8 @@ class MainWindow(MainWindowUI):
         }
         
         trigger = trigger_map.get((old_mode, new_mode))
-        if trigger:
-            self.execute_obs_triggers(trigger)
-
-
         if new_mode == detect_mode.play and old_mode != detect_mode.play: # プレー画面の先頭で実行
+            self._play_sequence += 1
             self._pending_average_release = None
             self.otoge_input_viewer_client.start_play()
             self.last_play_mode = self.screen_reader.detect_playside()
@@ -1276,13 +1272,18 @@ class MainWindow(MainWindowUI):
                         result = self.screen_reader.read_play_screen(self.current_judge)
                         result.average_release = self._pending_average_release
                         self._apply_lane_layout_to_result(result)
-                        self._persist_record(result)
+                        self._persist_record(result, key=("play", self._play_sequence))
                 finally:
                     self.current_judge.reset()
 
         if trigger == 'result_start': # リザルト画面の先頭で実行
             self.result_pre = None # 1つ前の認識結果
             self.result_timestamp = int(datetime.datetime.now().timestamp())
+
+        # Enable the Spout callback before synchronous OBS scene operations.
+        self.current_mode = new_mode
+        if trigger:
+            self.execute_obs_triggers(trigger)
 
     @perf.timed
     def execute_obs_triggers(self, trigger: str):
@@ -1537,7 +1538,7 @@ class MainWindow(MainWindowUI):
     def on_bpim2_fetch_finished(self, result: OneResult, bpi_detail, key):
         """バックグラウンド取得したBPIM2を保存・再配信する。"""
         self._bpim2_fetching_keys.discard(key)
-        if key != self._bpim2_fetch_key(result) or not bpi_detail or bpi_detail.value is None:
+        if self._closing or key != self._bpim2_fetch_key(result) or not bpi_detail or bpi_detail.value is None:
             return
         db = self.result_database
         try:
@@ -1763,11 +1764,12 @@ class MainWindow(MainWindowUI):
             logger.exception("リザルト処理エラー")
 
     def _retry_saves(self):
-        for result, detail in list(self._pending_saves.values()):
-            self._persist_record(result, detail)
+        for key, (result, detail) in list(self._pending_saves.items()):
+            self._persist_record(result, detail, key=key)
 
-    def _persist_record(self, result, detail=None, attempt=0):
-        key = id(result)
+    def _persist_record(self, result, detail=None, attempt=0, key=None):
+        if key is None:
+            key = ("result", id(result))
         try:
             status = self.result_database.persist_one(result)
         except Exception:
@@ -1776,13 +1778,15 @@ class MainWindow(MainWindowUI):
             self.statusBar().showMessage("記録が未保存です。メニューから再試行できます")
             if attempt < 2:
                 def retry():
-                    if self._pending_saves.get(key) is pending:
-                        self._persist_record(result, detail, attempt + 1)
+                    if not self._closing and self._pending_saves.get(key) is pending:
+                        self._persist_record(result, detail, attempt + 1, key)
                 pending = self._pending_saves[key]
                 QTimer.singleShot(1000 << attempt, retry)
             return
 
-        self._pending_saves.pop(key, None)
+        retried = self._pending_saves.pop(key, None)
+        if retried and not self._pending_saves and status != "rejected":
+            self.statusBar().showMessage("未保存の記録を保存しました", 5000)
         self._retry_action.setVisible(bool(self._pending_saves))
         if status == "rejected":
             return
@@ -1873,6 +1877,14 @@ class MainWindow(MainWindowUI):
         if self._closing:
             event.ignore()
             return
+        if self._pending_saves:
+            answer = QMessageBox.question(
+                self, "未保存の記録", "未保存の記録があります。破棄して終了しますか？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                event.ignore()
+                return
         self._closing = True
         event.ignore()
         self.setEnabled(False)

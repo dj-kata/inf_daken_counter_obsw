@@ -89,6 +89,7 @@ class PersonalBestResultIntegrationTests(unittest.TestCase):
         self.window._result_screen_handled = False
         self.window.result_pre = self.result
         self.window.score_viewer = None
+        self.window._closing = False
         self.window.current_mode = detect_mode.result
         self.window.result_timestamp = 123
         self.window._pending_saves = {}

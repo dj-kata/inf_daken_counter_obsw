@@ -3,6 +3,7 @@
 import ast
 import datetime
 import json
+import inspect
 from io import BytesIO
 from pathlib import Path
 import tempfile
@@ -220,7 +221,7 @@ class ResultImageCacheTests(unittest.TestCase):
         mosaic = Mock(return_value=self.image)
         cut = Mock(return_value=edited)
         match = Mock()
-        save.__globals__.update(mosaic_other_rival_names=mosaic, cut_rival_area=cut,
+        inspect.unwrap(save).__globals__.update(mosaic_other_rival_names=mosaic, cut_rival_area=cut,
                                 match_rival_images=match)
         self.assertFalse(save(window, detailed_result=detail, cache_only=True))
         mosaic.assert_called_once_with(self.image, detail.result_side)
@@ -238,7 +239,7 @@ class ResultImageCacheTests(unittest.TestCase):
         png = icon_png(Image.new('RGB', (40, 40), 'red'))
         match = Mock(return_value=[Placement(1801, 239, png)])
         save = self.save_image_method()
-        save.__globals__.update(
+        inspect.unwrap(save).__globals__.update(
             mosaic_rival_area=lambda image, side: Image.new('RGB', image.size, 'black'),
             mosaic_other_rival_names=lambda image, side: image,
             match_rival_images=match, paste_rival_images=paste_rival_images,
