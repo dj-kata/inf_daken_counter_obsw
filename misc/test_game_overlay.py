@@ -41,10 +41,11 @@ class GameOverlayTests(unittest.TestCase):
         self.assertFalse(config.enable_sp11_difficulty_display)
         self.assertFalse(config.enable_sp_level_difficulty_display)
         for key in ('random_lane', 'song_history', 'today_results', 'missing_chart',
-                    'chart_difficulty', 'daily_stats'):
+                    'chart_difficulty', 'chart_play_stats', 'daily_stats'):
             self.assertTrue(getattr(config, 'overlay_' + key))
         config.enable_game_overlay = True
         config.overlay_song_history = False
+        config.overlay_chart_play_stats = False
         config.overlay_show_lane_numbers = True
         config.overlay_daily_stats_period = 'non_play'
         config.overlay_daily_stats_clock = True
@@ -58,6 +59,7 @@ class GameOverlayTests(unittest.TestCase):
         self.assertTrue(saved.overlay_today_results)
         self.assertTrue(saved.overlay_missing_chart)
         self.assertTrue(saved.overlay_chart_difficulty)
+        self.assertFalse(saved.overlay_chart_play_stats)
         self.assertTrue(saved.overlay_daily_stats)
         self.assertEqual(saved.overlay_daily_stats_position, 'top_left')
         self.assertEqual(saved.overlay_daily_stats_period, 'non_play')
@@ -83,6 +85,7 @@ class GameOverlayTests(unittest.TestCase):
                 self.config.language = language
                 self.config.enable_game_overlay = False
                 self.config.overlay_random_lane = True
+                self.config.overlay_chart_play_stats = True
                 self.config.overlay_show_lane_numbers = False
                 self.config.overlay_song_history_size = 'small'
                 self.config.overlay_today_results_size = 'small'
@@ -107,6 +110,7 @@ class GameOverlayTests(unittest.TestCase):
                 self.assertTrue(dialog.overlay_daily_stats_clock_check.isEnabled())
                 dialog.overlay_daily_stats_clock_check.setChecked(True)
                 dialog.overlay_item_checks['random_lane'].setChecked(False)
+                dialog.overlay_item_checks['chart_play_stats'].setChecked(False)
                 dialog.overlay_show_lane_numbers_check.setChecked(True)
                 dialog.overlay_log_size_combos['song_history'].setCurrentIndex(
                     dialog.overlay_log_size_combos['song_history'].findData('large')
@@ -119,6 +123,7 @@ class GameOverlayTests(unittest.TestCase):
                 )
                 dialog.reject()
                 self.assertFalse(self.config.enable_game_overlay)
+                self.assertTrue(self.config.overlay_chart_play_stats)
                 self.assertFalse(self.config.overlay_show_lane_numbers)
                 self.assertEqual(self.config.overlay_song_history_size, 'small')
                 self.assertEqual(self.config.overlay_today_results_size, 'small')
@@ -139,6 +144,7 @@ class GameOverlayTests(unittest.TestCase):
                 self.addCleanup(reopened.deleteLater)
                 reopened.enable_game_overlay_check.setChecked(False)
                 self.assertFalse(reopened.overlay_item_checks['random_lane'].isChecked())
+                self.assertFalse(reopened.overlay_item_checks['chart_play_stats'].isChecked())
                 self.assertTrue(reopened.overlay_item_checks['today_results'].isChecked())
                 self.assertTrue(reopened.overlay_show_lane_numbers_check.isChecked())
                 self.assertFalse(reopened.overlay_log_format_group.isEnabled())
@@ -559,6 +565,48 @@ class GameOverlayTests(unittest.TestCase):
                 'today_results', 8767, show_lane_numbers=False, max_rows=None, text_scale=1.0
             )
             html_class.return_value.present.assert_called_with(LOG_RECTS['today_results'])
+
+    def test_chart_play_stats_share_difficulty_panel_and_toggle_independently(self):
+        self.config.enable_game_overlay = True
+        self.config.overlay_today_results = False
+        self.config.overlay_daily_stats = False
+        manager = GameOverlay(self.config)
+        self.addCleanup(manager.close)
+        data = {
+            'style': 'dp', 'difficulty': 'ANOTHER', 'level': 12, 'dp_unofficial': 12.4,
+            'dp_ereter_easy': 11.8, 'dp_ereter_hard': 12.1, 'dp_ereter_exh': 12.6,
+            'counter_play_count': 12, 'official_play_count': 37, 'last_played_at': '2026/11/28 12:34',
+        }
+        with patch.object(manager, '_target_bbox', return_value=(0, 0, 1920, 1080)):
+            manager.update(detect_mode.select, {}, 8767, select_data=data)
+            panel = manager.difficulty_window
+            self.assertTrue(panel.isVisible())
+            self.assertEqual(panel._desktop_rect, SELECT_DIFFICULTY_RECT)
+            self.assertEqual(panel.rows, select_difficulty_rows(data))
+            self.assertEqual(panel.play_stats, (
+                [('INFDC', '12', '#b9d9ff'), ('CSV', '37', '#ffe7a3')], '2026/11/28 12:34'
+            ))
+            self.assertEqual(panel.grab().size().toTuple(), SELECT_DIFFICULTY_RECT[2:])
+            self.config.overlay_chart_play_stats = False
+            manager.update(detect_mode.select, {}, 8767, select_data=data)
+            self.assertEqual(panel.rows, select_difficulty_rows(data))
+            self.assertIsNone(panel.play_stats)
+            self.config.overlay_chart_difficulty = False
+            manager.update(detect_mode.select, {}, 8767, select_data=data)
+            self.assertFalse(panel.isVisible())
+            self.config.overlay_chart_play_stats = True
+            manager.update(detect_mode.select, {}, 8767, select_data=data)
+            self.assertTrue(panel.isVisible())
+            self.assertEqual(panel.rows, [])
+            self.assertEqual(len(panel.play_stats[0]), 2)
+            manager.update(detect_mode.select, {}, 8767, select_data={'counter_play_count': 0})
+            self.assertEqual(panel.play_stats, ([('INFDC', '0', '#b9d9ff')], '—'))
+            manager.update(detect_mode.select, {}, 8767, select_data={})
+            self.assertFalse(panel.isVisible())
+            manager.update(detect_mode.select, {}, 8767, select_data=data, capture_ready=False)
+            self.assertFalse(panel.isVisible())
+            manager.update(detect_mode.option, {}, 8767, select_data=data)
+            self.assertFalse(panel.isVisible())
 
     def test_closed_controller_cannot_reopen_during_application_shutdown(self):
         self.config.enable_game_overlay = True

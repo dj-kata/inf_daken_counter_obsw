@@ -133,6 +133,7 @@ class UIText:
         today_results = '本日のプレーログ（選曲画面）'
         missing_chart = '正規譜面未登録の警告（選曲画面）'
         chart_difficulty = '公式以外の難易度表示'
+        chart_play_stats = 'プレー回数・最終プレー日時（選曲画面）'
         daily_stats = '本日の曲数・ノーツ数・スコアレート'
         daily_stats_clock = '時計を表示する（集計枠内）'
         daily_stats_position = '本日の集計の表示位置:'

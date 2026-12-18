@@ -716,6 +716,7 @@ class MainWindow(MainWindowUI):
         self._pending_select_bpim2_args = None
         self._scheduled_select_bpim2_args = None
         self.result_pre = None
+        self._select_overlay_data = {}
         self.last_saved_song = "---"
         self.set_today_judge()
         self.result_database.broadcast_today_updates_data(self.start_time_with_offset)
@@ -1380,8 +1381,12 @@ class MainWindow(MainWindowUI):
                 'sp_level_enabled': self.config.enable_sp_level_difficulty_display,
             }
         result.timestamp = 0 # 更新日は不明という扱いにする
-        # xml更新
-        self.result_database.broadcast_history_cursong_data(title=result.title, style=result.play_style, difficulty=result.difficulty)
+        history = self.result_database.broadcast_history_cursong_data(
+            title=result.title, style=result.play_style, difficulty=result.difficulty
+        )
+        if self._select_overlay_data and result.play_style and result.difficulty and history:
+            for key in ('counter_play_count', 'official_play_count', 'last_played_at'):
+                self._select_overlay_data[key] = history[key]
         self.schedule_select_bpim2_fetch(result.title, result.play_style, result.difficulty)
         if not getattr(detailed_result, 'music_select_difficulty_confirmed', False):
             return False

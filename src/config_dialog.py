@@ -440,7 +440,7 @@ class ConfigDialog(QDialog):
         items_layout = QVBoxLayout(self.overlay_items_group)
         self.overlay_item_checks = {}
         for key in ('random_lane', 'song_history', 'rival_images', 'today_results',
-                    'missing_chart', 'chart_difficulty', 'daily_stats'):
+                    'missing_chart', 'chart_difficulty', 'chart_play_stats', 'daily_stats'):
             check = QCheckBox(getattr(self.ui.overlay, key))
             self.overlay_item_checks[key] = check
             items_layout.addWidget(check)
