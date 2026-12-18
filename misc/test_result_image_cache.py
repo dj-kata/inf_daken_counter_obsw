@@ -13,6 +13,7 @@ import urllib.request
 
 from PIL import Image
 
+from src import performance as perf
 from src.classes import config_autosave_image, config_modify_rivalarea, detect_mode, result_side
 from src.config import Config
 from src.mobile_http_server import MobileScoreHTTPServer
@@ -154,7 +155,7 @@ class ResultImageCacheTests(unittest.TestCase):
                       and node.name == 'MainWindow')
         method = next(node for node in window.body if isinstance(node, ast.FunctionDef)
                       and node.name == 'save_image')
-        namespace = dict(datetime=datetime, Path=Path, config_autosave_image=config_autosave_image,
+        namespace = dict(perf=perf, datetime=datetime, Path=Path, config_autosave_image=config_autosave_image,
                          config_modify_rivalarea=config_modify_rivalarea,
                          DetailedResult=object, logger=Mock(),
                          get_chart_name=lambda *args: 'SPA', escape_for_filename=lambda name: name)

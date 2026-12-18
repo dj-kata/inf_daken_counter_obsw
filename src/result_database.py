@@ -164,6 +164,7 @@ class ResultDatabase:
         self._persisted_rows = {}
         self._database_lock = threading.RLock()
         self.revision = 0
+        self._level_cache = None
         self.current_history = None
         self._history_cache = None
 
@@ -509,6 +510,30 @@ class ResultDatabase:
             result.lane_layout = getattr(previous, "lane_layout", None)
         self.results[index] = result
 
+    def _save_fields(self, row, *fields):
+        # Called under _database_lock. Preserve unrelated, uncommitted edits.
+        saved = self._persisted_rows[row.id]
+        values = self._result_to_row(row)
+        changes = {name: values[name] for name in fields if values[name] != saved[name]}
+        if changes:
+            with self.database.transaction():
+                self.database.update_result(row.id, changes)
+            saved.update(changes)
+            self.revision += 1
+
+    def save_image_path(self, row, path):
+        with self._database_lock:
+            previous = getattr(row, "image_path", None)
+            row.image_path = path
+            try:
+                if getattr(row, "id", None) in self._persisted_rows and any(r is row for r in self.results):
+                    self._save_fields(row, "image_path")
+                else:
+                    self.save()
+            except Exception:
+                row.image_path = previous
+                raise
+
     def update_bpim2(self, storage, snapshot, detail):
         """A search result is a detached copy. Only edit its original, unchanged row."""
         with self._database_lock:
@@ -523,20 +548,34 @@ class ResultDatabase:
                 return False
             row.bpim2, row.bpim2_arena_averages = updated
             try:
-                self.save()
+                self._save_fields(row, "bpim2", "bpim2_arena_averages_json")
             except Exception:
                 row.bpim2, row.bpim2_arena_averages = previous
                 raise
             return True
 
+    @perf.timed
     def persist_one(self, result):
         """Return saved, duplicate or rejected. Storage failures propagate for retry."""
         with self._database_lock:
-            before = self.results.copy()
+            count = len(self.results)
+            # Only a result can replace an unknown-option row in place.
+            before = self.results.copy() if result.detect_mode == detect_mode.result else None
             original = vars(result).copy()
             try:
                 if self.add(result):
-                    self.save()
+                    if len(self.results) == count + 1 and count == len(self._persisted_rows):
+                        values = self._result_to_row(result)
+                        with self.database.transaction():
+                            values["sequence"] = self.database.next_sequence()
+                            row_id = self.database.insert_result(values)
+                        result.id = row_id
+                        self._persisted_rows[row_id] = values
+                        self.revision += 1
+                        if result.detect_mode != detect_mode.play:
+                            self._level_cache = None
+                    else:
+                        self.save()
                     return "saved"
                 if result.detect_mode == detect_mode.result:
                     for row in self.results:
@@ -546,7 +585,11 @@ class ResultDatabase:
                                 return "duplicate"
                 return "rejected"
             except Exception:
-                self.results[:] = before
+                logger.exception("単件保存に失敗")
+                if before is None:
+                    del self.results[count:]
+                else:
+                    self.results[:] = before
                 vars(result).clear()
                 vars(result).update(original)
                 raise
@@ -777,6 +820,7 @@ class ResultDatabase:
 
     def _load_database_rows(self):
         self.revision += 1
+        self._level_cache = None
         self._history_cache = self.current_history = None
         rows = self.database.get_all_results()
         self.results = [self._row_to_result(row) for row in rows]
@@ -870,6 +914,7 @@ class ResultDatabase:
                 for result, row_id in assigned:
                     result.id = row_id
                 if next_persisted != self._persisted_rows:
+                    self._level_cache = None
                     self.revision += 1
                 self._persisted_rows = next_persisted
             except Exception:
@@ -1505,6 +1550,24 @@ class ResultDatabase:
             else:
                 level_dist[lv]["dp"] += 1
 
+        return {
+            "date": now.strftime("%Y. %m. %d"),
+            "playcount": playcount,
+            "score_rate": score_rate_str,
+            "daily_notes": daily_notes,
+            "monthly_notes": self.get_recent_monthly_notes(now, 12),
+            "yearly_notes": {
+                "label": f"{now.year}",
+                "notes": self.get_yearly_notes(now),
+            },
+            "today_level_distribution": level_dist,
+            "level_stats": self._level_stats(),
+        }
+
+    def _level_stats(self):
+        revision = getattr(self.song_database, "revision", 0)
+        if self._level_cache and self._level_cache[0] == revision:
+            return copy.deepcopy(self._level_cache[1])
         # --- level_stats: 全レベルのランプ/スコアレート統計 ---
         bests = self.get_all_best_results()
         level_stats = {"sp": {}, "dp": {}}
@@ -1571,19 +1634,8 @@ class ResultDatabase:
                 else:
                     entry["scores"]["B_below"] += 1
 
-        return {
-            "date": now.strftime("%Y. %m. %d"),
-            "playcount": playcount,
-            "score_rate": score_rate_str,
-            "daily_notes": daily_notes,
-            "monthly_notes": self.get_recent_monthly_notes(now, 12),
-            "yearly_notes": {
-                "label": f"{now.year}",
-                "notes": self.get_yearly_notes(now),
-            },
-            "today_level_distribution": level_dist,
-            "level_stats": level_stats,
-        }
+        self._level_cache = (revision, copy.deepcopy(level_stats))
+        return level_stats
 
     @perf.timed
     def get_history_cursong_data(
@@ -2226,17 +2278,25 @@ class ResultDatabase:
                 except OSError:
                     logger.warning(f"一時画像の削除失敗: {path}", exc_info=True)
 
-    def cache_result_image(self, result: OneResult, image: Image.Image):
+    def cache_result_image(self, result: OneResult, image: Image.Image, *, reuse=False):
         """加工済み画像を専用一時フォルダに、この起動中だけ保持する。"""
         timestamp = int(result.timestamp)
         path = Path(self._result_image_cache_dir.name) / f"{timestamp}.png"
         with self._result_image_cache_lock:
             if not getattr(self.config, "result_image_cache_enabled", True):
                 return
-            image.save(path, format="PNG", compress_level=1)
+            encoded = None
+            if reuse:
+                buffer = BytesIO()
+                image.save(buffer, format="PNG", compress_level=1)
+                encoded = buffer.getvalue()
+                path.write_bytes(encoded)
+            else:
+                image.save(path, format="PNG", compress_level=1)
             self._history_cache = None
             self._result_image_cache[timestamp] = path
             self.trim_result_image_cache()
+            return encoded
 
     def _cached_result_image(self, result: OneResult) -> Path | None:
         with self._result_image_cache_lock:

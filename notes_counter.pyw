@@ -1041,9 +1041,12 @@ class MainWindow(MainWindowUI):
                         f"加工前の画像を保存します: {traceback.format_exc()}"
                     )
 
+            encoded = None
             if is_result_screen and detailed_result and result:
                 try:
-                    self.result_database.cache_result_image(result, screen)
+                    encoded = self.result_database.cache_result_image(
+                        result, screen, reuse=not (cache_only or skip_save)
+                    )
                 except Exception:
                     # 一時保存に失敗しても、従来のファイル保存は続行する。
                     logger.error(f"リザルト画像の一時保存エラー: {traceback.format_exc()}")
@@ -1060,11 +1063,13 @@ class MainWindow(MainWindowUI):
             os.makedirs(image_save_path, exist_ok=True)
             full_path = Path(image_save_path) / filename
             logger.info(f"autosaved! dst = {full_path}")
-            screen.save(full_path)
+            if encoded is None:
+                screen.save(full_path)
+            else:
+                full_path.write_bytes(encoded)
             if is_result_screen and detailed_result and result:
                 try:
-                    result.image_path = str(full_path)
-                    self.result_database.save()
+                    self.result_database.save_image_path(result, str(full_path))
                 except Exception:
                     # 画像ファイルは保存済みなので、DB更新失敗と分けて扱う。
                     logger.error(f"保存画像パスのDB更新エラー: {traceback.format_exc()}")

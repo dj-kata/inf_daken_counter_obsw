@@ -41,7 +41,13 @@ class DatabaseQueryTests(unittest.TestCase):
     def test_retry_after_insert_failure(self):
         db = self.database
         row = self._score('A', 123, 3, 100)
-        with patch.object(db.database, 'delete_results', side_effect=OSError('full')):
+        insert = db.database.insert_result
+
+        def fail_after_insert(values):
+            insert(values)
+            raise OSError("full")
+
+        with patch.object(db.database, 'insert_result', side_effect=fail_after_insert):
             with self.assertRaises(OSError):
                 db.persist_one(row)
         self.assertFalse(db.results)

@@ -233,6 +233,9 @@ class SQLiteDatabase:
         ).fetchone()
         return int(row["notes"] or 0)
 
+    def next_sequence(self):
+        return self.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM results").fetchone()[0]
+
     def insert_result(self, values):
         columns = tuple(values.keys())
         placeholders = ", ".join("?" for _ in columns)
