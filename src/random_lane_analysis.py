@@ -517,6 +517,16 @@ class RandomLaneAnalysis:
 
     @_synchronized
     def process_frame(self, image):
+        try:
+            self._process_frame(image)
+        except Exception:
+            # A gap invalidates both split chords and the recorded chart prefix.
+            self._reset_session(clear_result_layout=True)
+            self._play_context = None
+            self._publish("unavailable", message="解析エラーのためこのプレーの配置認識を中止しました")
+            raise
+
+    def _process_frame(self, image):
         if not self.enabled or self.mode not in ("prepare", "record", "analyze", "observe") or self.side is None:
             return
         rgb = np.asarray(image)

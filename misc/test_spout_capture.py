@@ -9,6 +9,21 @@ from src.spout_capture import FRAME_TIMEOUT, RETRY_INTERVAL, SpoutCapture
 
 
 class SpoutRecoveryTests(unittest.TestCase):
+    def test_callback_error_keeps_receiver_and_latest_frame(self):
+        frames = []
+
+        def received(frame):
+            frames.append(frame)
+            if len(frames) == 1:
+                raise ValueError("analysis failed")
+            self.capture._stop_event.set()
+
+        self.capture.set_frame_callback(received)
+        self.capture._receive()
+        self.assertIs(self.capture.get_latest_frame(), frames[1])
+        self.assertEqual(self.spout.SpoutReceiver.call_count, 1)
+        self.assertEqual(self.capture.latest_sample()[2], 2)
+
     def setUp(self):
         self.capture = SpoutCapture()
         self.capture._sender_name = 'test-sender'

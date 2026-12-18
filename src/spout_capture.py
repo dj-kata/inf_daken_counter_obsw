@@ -235,6 +235,7 @@ class SpoutCapture:
                 next_sender_check = 0.0
                 last_receive_at = time.monotonic()
                 last_read_at = None
+                callback_errors = 0
                 fallback_reported = False
                 self._emit_status("waiting", f"Spout送信待ち: {self._sender_name}")
 
@@ -340,7 +341,7 @@ class SpoutCapture:
                         if size != TARGET_SIZE:
                             rgb = cv2.resize(rgb, TARGET_SIZE, interpolation=cv2.INTER_AREA)
                         else:
-                            rgb = np.ascontiguousarray(rgb)
+                            rgb = cv2.cvtColor(pixels, cv2.COLOR_RGBA2RGB)
                         perf.finish("spout.rgb" if size == TARGET_SIZE else "spout.resize", began)
                         with self._lock:
                             self._sequence += 1
@@ -350,7 +351,12 @@ class SpoutCapture:
                         last_read_at = now
                         if frame_callback is not None:
                             began = perf.start()
-                            frame_callback(rgb)
+                            try:
+                                frame_callback(rgb)
+                            except Exception:
+                                callback_errors += 1
+                                if callback_errors == 1 or callback_errors % 100 == 0:
+                                    logger.exception("Spout解析エラー (%d回)", callback_errors)
                             perf.finish("spout.callback", began)
 
                     began = perf.start()
