@@ -12,6 +12,8 @@ import numpy as np
 
 from src.logger import get_logger
 
+from src import performance as perf
+
 logger = get_logger(__name__)
 
 TARGET_SIZE = (1920, 1080)
@@ -38,6 +40,7 @@ class SpoutCapture:
         self._status = None
         self._last_status = None
         self._connected = False
+        self._generation = self._sequence = self._completed_ns = 0
         self._latest_frame = None
         self._surface = None
 
@@ -105,6 +108,10 @@ class SpoutCapture:
     def set_frame_callback(self, frame_callback):
         with self._lock:
             self.frame_callback = frame_callback
+
+    def latest_sample(self):
+        with self._lock:
+            return self._latest_frame, self._generation, self._sequence, self._completed_ns
 
     def get_latest_frame(self):
         with self._lock:
@@ -232,7 +239,9 @@ class SpoutCapture:
                 self._emit_status("waiting", f"Spout送信待ち: {self._sender_name}")
 
                 while not self._stop_event.is_set():
+                    began = perf.start()
                     result = receiver.receiveTexture(texture.value, GL_TEXTURE_2D, False, 0)
+                    perf.finish("spout.receive", began)
                     is_connected = bool(receiver.isConnected())
                     width = int(receiver.getSenderWidth())
                     height = int(receiver.getSenderHeight())
@@ -300,6 +309,9 @@ class SpoutCapture:
                             None,
                         )
                         pixels = np.empty((height, width, 4), dtype=np.uint8)
+                        with self._lock:
+                            self._generation += 1
+                            self._latest_frame = None
                         texture_size = size
                         continue
 
@@ -314,6 +326,7 @@ class SpoutCapture:
                             )
                             fallback_reported = True
                         gl.glBindTexture(GL_TEXTURE_2D, texture.value)
+                        began = perf.start()
                         gl.glGetTexImage(
                             GL_TEXTURE_2D,
                             0,
@@ -321,19 +334,28 @@ class SpoutCapture:
                             GL_UNSIGNED_BYTE,
                             pixels.ctypes.data_as(ctypes.c_void_p),
                         )
+                        perf.finish("spout.readback", began)
+                        began = perf.start()
                         rgb = pixels[:, :, :3]
                         if size != TARGET_SIZE:
                             rgb = cv2.resize(rgb, TARGET_SIZE, interpolation=cv2.INTER_AREA)
                         else:
                             rgb = np.ascontiguousarray(rgb)
+                        perf.finish("spout.rgb" if size == TARGET_SIZE else "spout.resize", began)
                         with self._lock:
+                            self._sequence += 1
+                            self._completed_ns = time.perf_counter_ns()
                             self._latest_frame = rgb
                             frame_callback = self.frame_callback
                         last_read_at = now
                         if frame_callback is not None:
+                            began = perf.start()
                             frame_callback(rgb)
+                            perf.finish("spout.callback", began)
 
+                    began = perf.start()
                     receiver.waitFrameSync(self._sender_name, 16)
+                    perf.finish("spout.sync", began)
         finally:
             if gl is not None and texture.value:
                 try:

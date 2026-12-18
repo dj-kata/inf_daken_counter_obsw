@@ -22,14 +22,25 @@ import numpy as np
 from src.random_lane_templates import PlayStartRecognizer
 from src.logger import get_logger
 
+from src import performance as perf
+
 logger = get_logger(__name__)
 
 
 def _synchronized(method):
     @wraps(method)
     def wrapper(self, *args, **kwargs):
+        began = perf.start()
         with self._lock:
-            return method(self, *args, **kwargs)
+            if not began or method.__name__ != "process_frame":
+                return method(self, *args, **kwargs)
+            perf.finish("lane.lock", began)
+            stage = f"lane.{self.mode}"
+            began = perf.start()
+            try:
+                return method(self, *args, **kwargs)
+            finally:
+                perf.finish(stage, began)
     return wrapper
 
 LANES = tuple(range(1, 8))

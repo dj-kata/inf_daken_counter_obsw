@@ -14,6 +14,8 @@ from src.funcs import load_ui_text
 from src.direct_window_capture import DirectWindowCapture
 from src.dxcam_window_capture import DxcamWindowCapture
 from src.spout_capture import SpoutCapture
+from src import performance as perf
+
 logger = get_logger(__name__)
 
 # obsws_pythonライブラリの接続エラートレースバックを抑制
@@ -604,6 +606,7 @@ class OBSWebSocketManager(QObject):
         self.client.set_input_settings(source, {'text': text}, True)
         return True
     
+    @perf.timed
     def screenshot(self):
         """設定された方式のキャプチャをself.screenに格納"""
         import os
@@ -611,7 +614,14 @@ class OBSWebSocketManager(QObject):
         if self.is_spout_capture():
             from src.infnotebook_compat import np_image_to_screen
 
-            frame = self.spout_capture.get_latest_frame()
+            if perf.enabled:
+                frame, generation, seq, completed = self.spout_capture.latest_sample()
+                if frame is not None:
+                    repeated = getattr(self, "_last_sample", None) == (generation, seq)
+                    perf.finish("frame.reused" if repeated else "frame.new", completed)
+                    self._last_sample = (generation, seq)
+            else:
+                frame = self.spout_capture.get_latest_frame()
             self.screen = np_image_to_screen(frame, "spout_capture.png") if frame is not None else None
             return
 

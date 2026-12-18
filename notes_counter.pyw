@@ -55,6 +55,8 @@ from src.result_stats_writer import ResultStatsWriter
 from src.result_rival_images import RivalImage, match_rival_images, paste_rival_images
 from src.rival_data import RivalManager
 from src.logger import get_logger
+from src import performance as perf
+
 logger = get_logger('notes_counter')
 
 from src.config_dialog import ConfigDialog
@@ -392,7 +394,8 @@ class MainWindow(MainWindowUI):
             template_folder=self.config.random_lane_template_folder,
         )
         self.obs_manager.set_spout_frame_callback(self._process_random_lane_spout_frame)
-        self._next_regular_loop_at = 0.0
+        self._previous_tick = 0
+        self._recognizing = False
 
         # その他
         self.result_stats_writer = ResultStatsWriter()
@@ -915,6 +918,7 @@ class MainWindow(MainWindowUI):
                 self.ui.message.already_latest,
             )
     
+    @perf.timed
     def save_image(self, skip_no_update:bool=False, detailed_result:DetailedResult=None, cache_only:bool=False):
         """
         ゲーム画面のキャプチャ画像を保存する。リザルト画面なら曲名などをファイル名に入れる。
@@ -1109,9 +1113,15 @@ class MainWindow(MainWindowUI):
             # 必要に応じて追加の処理
             # 例: 自動制御を一時停止など
 
+    @perf.timed
     def main_loop(self):
         """画面取得ループ。通常認識は100msごとに実行する。"""
+        if self._recognizing:
+            return
+        self._recognizing = True
         try:
+            perf.finish("timer.interval", self._previous_tick)
+            self._previous_tick = perf.start()
             if not self.obs_manager.is_capture_ready():
                 return
 
@@ -1120,12 +1130,6 @@ class MainWindow(MainWindowUI):
                 return
 
             self.screen_reader.update_screen(self.obs_manager.screen)
-
-            now = time.monotonic()
-            regular_loop_due = now >= self._next_regular_loop_at
-            if not regular_loop_due:
-                return
-            self._next_regular_loop_at = now + 0.1
 
             # 現在のゲーム画面状態を判定
             new_mode = self.detect_current_mode()
@@ -1153,12 +1157,16 @@ class MainWindow(MainWindowUI):
         except Exception as e:
             logger.error(f"メインループエラー: {traceback.format_exc()}")
 
+        finally:
+            self._recognizing = False
+
     def _show_random_lane_notification(self):
         message = self.random_lane_analysis.take_notification()
         if message:
             self.random_lane_label.setText(message)
             self.statusBar().showMessage(message, 5000)
     
+    @perf.timed
     def detect_current_mode(self) -> detect_mode:
         """現在のゲーム画面状態を判定"""
         if self.screen_reader.is_result():
@@ -1264,6 +1272,7 @@ class MainWindow(MainWindowUI):
             self.result_pre = None # 1つ前の認識結果
             self.result_timestamp = int(datetime.datetime.now().timestamp())
 
+    @perf.timed
     def execute_obs_triggers(self, trigger: str):
         """指定されたトリガーのOBS制御を実行"""
         # logger.debug(f"OBSトリガー実行: {trigger}")
@@ -1329,6 +1338,7 @@ class MainWindow(MainWindowUI):
             print(traceback.format_exc())
             print(f"トリガー実行エラー ({trigger}): {e}")
     
+    @perf.timed
     def process_select_mode(self):
         """選曲画面での処理"""
         detailed_result = self.screen_reader.read_music_select_screen()
@@ -1694,6 +1704,7 @@ class MainWindow(MainWindowUI):
             self.ui.official_csv_import.error.format(message=message),
         )
     
+    @perf.timed
     def process_play_mode(self):
         """プレー画面での処理"""
         tmp = self.screen_reader.get_judge_from_play_screen(self.last_play_mode)
@@ -1703,6 +1714,7 @@ class MainWindow(MainWindowUI):
         # TODO 多分websocketなのでプレイ中に都度送信しても負荷が低い
         # self.result_database.broadcast_graph_data(self.start_time_with_offset)
     
+    @perf.timed
     def process_result_mode(self):
         """リザルト画面での処理"""
         try:

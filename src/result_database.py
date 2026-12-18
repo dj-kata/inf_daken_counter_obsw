@@ -14,6 +14,8 @@ from .logger import get_logger
 from .config import Config
 from .database_sqlite import SQLiteDatabase
 
+from src import performance as perf
+
 logger = get_logger(__name__)
 import os
 import sys
@@ -732,6 +734,7 @@ class ResultDatabase:
             for result, row in zip(self.results, rows)
         }
 
+    @perf.timed
     def _query_result_objects(self, **conditions):
         """SQLite検索結果をOneResultへ変換する。"""
         return [
@@ -781,6 +784,7 @@ class ResultDatabase:
             self._migrate_v3_pickle()
             self._load_database_rows()
 
+    @perf.timed
     def save(self):
         """メモリ上の変更分だけをSQLiteへ反映する。"""
         with self._database_lock:
@@ -1264,6 +1268,7 @@ class ResultDatabase:
 
         return data
 
+    @perf.timed
     def get_today_updates_data(self, start_time: int, end_time: int | None = None) -> dict:
         """本日のプレー履歴のデータを辞書形式で返す"""
         index_by_id = {
@@ -1367,6 +1372,7 @@ class ResultDatabase:
             "items": items,
         }
 
+    @perf.timed
     def get_today_stats_data(self, start_time: int, end_time: int | None = None) -> dict:
         """today_stats.html用の統計データを生成"""
         now = datetime.datetime.fromtimestamp(end_time) if end_time else datetime.datetime.now()
@@ -1523,6 +1529,7 @@ class ResultDatabase:
             "level_stats": level_stats,
         }
 
+    @perf.timed
     def get_history_cursong_data(
         self,
         title: str,
