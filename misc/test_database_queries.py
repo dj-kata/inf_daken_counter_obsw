@@ -26,6 +26,25 @@ class DatabaseQueryTests(unittest.TestCase):
             db.broadcast_history_cursong_data('A', play_style.sp, difficulty.another, False)
             self.assertEqual(make.call_count, 2)
 
+    def test_incremental_play_keeps_level_stats_and_unrelated_edits(self):
+        db = self.database
+        score = self._score("A", 1000, 5, 100)
+        db.persist_one(score)
+        score.bp = 3  # Uncommitted editor change.
+        play = self._score("A", 1000, 5, 110)
+        play.detect_mode = detect_mode.play
+        with patch.object(db, "get_all_best_results", return_value={}) as bests:
+            db._level_stats()
+            db.persist_one(play)
+            db._level_stats()
+            bests.assert_called_once()
+        self.assertEqual(score.bp, 3)
+        self.assertEqual(db.database.get_all_results()[0]["bp"], 5)
+        db.save()
+        db.load()
+        self.assertEqual(db.results[0].bp, 3)
+        self.assertEqual([r.timestamp for r in db.results], [100, 110])
+
     def test_detached_bpim2_update(self):
         db = self.database
         db.persist_one(self._score('A', 123, 3, 100))

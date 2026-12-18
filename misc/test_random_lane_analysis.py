@@ -45,6 +45,19 @@ class RandomLaneIntegrationTests(unittest.TestCase):
             self.analysis.chart_key, self.analysis.chart_meta, self.events
         )
 
+    def test_analysis_error_discards_recording_until_next_play(self):
+        self.start()
+        with patch.object(self.analysis, '_process_frame', side_effect=ValueError), \
+                patch.object(self.analysis, '_save_chart') as save:
+            with self.assertRaises(ValueError):
+                self.analysis.process_frame(None)
+            self.analysis.end_play()
+            save.assert_not_called()
+        self.assertIsNone(self.analysis.get_result_lane_layout())
+        self.assertIsNone(self.analysis._play_context)
+        self.start()
+        self.assertEqual(self.analysis.mode, 'record')
+
     def test_registered_chart_lookup_uses_chart_metadata(self):
         self.assertFalse(self.analysis.has_registered_chart('test song', 'sp', 'ANOTHER'))
         self.save_chart()
