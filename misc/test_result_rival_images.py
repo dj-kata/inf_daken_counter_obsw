@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog
 from src.classes import detect_mode, result_side
 from src.config import Config
 from src.funcs import mosaic_rival_area
-from src.game_overlay import GameOverlay
+from src.game_overlay import GameOverlay, OverlayWindow
 from src.image_save_settings import ImageSaveSettings
 from src.result_database import ResultDatabase
 from src.result_rival_images import (
@@ -188,6 +188,7 @@ class RivalSettingsTests(unittest.TestCase):
                 cancelled.reject()
                 self.assertEqual(len(entries), 4)
 
+    @patch('src.game_overlay._USE_COLOR_KEY', False)
     def test_native_overlay_coexists_with_history_and_hides_when_not_visible(self):
         self.config.enable_game_overlay = True
         overlay = GameOverlay(self.config)
@@ -209,6 +210,32 @@ class RivalSettingsTests(unittest.TestCase):
             self.assertFalse(panel.isVisible())
             overlay.update(detect_mode.select, {}, 8767, rival_images=items)
             self.assertFalse(panel.isVisible())
+
+    def test_color_key_native_overlay_fills_empty_area_with_key_color(self):
+        self.config.enable_game_overlay = True
+        overlay = GameOverlay(self.config)
+        self.addCleanup(overlay.close)
+        png = icon_png(Image.new('RGB', (116, 128), 'red'))
+        items = [Placement(461, 239, png), Placement(461, 769, png)]
+        with patch('src.game_overlay._USE_COLOR_KEY', True), \
+                patch.object(overlay, '_target_bbox', return_value=(0, 0, 1920, 1080)), \
+                patch('src.game_overlay.HtmlLogOverlay'):
+            overlay.update(detect_mode.result, {}, 8767, rival_images=items)
+            image = overlay.rival_image_window.grab().toImage()
+        self.assertEqual(image.pixelColor(15, 570).name(), '#ff0000')
+        self.assertEqual(image.pixelColor(15, 200), OverlayWindow.COLOR_KEY)
+
+    def test_color_key_keeps_key_colored_rival_image_visible(self):
+        self.config.enable_game_overlay = True
+        overlay = GameOverlay(self.config)
+        self.addCleanup(overlay.close)
+        png = icon_png(Image.new('RGB', (116, 128), '#ff00ff'))
+        with patch('src.game_overlay._USE_COLOR_KEY', True), \
+                patch.object(overlay, '_target_bbox', return_value=(0, 0, 1920, 1080)), \
+                patch('src.game_overlay.HtmlLogOverlay'):
+            overlay.update(detect_mode.result, {}, 8767, rival_images=[Placement(461, 239, png)])
+            image = overlay.rival_image_window.grab().toImage()
+        self.assertEqual(image.pixelColor(15, 60).name(), '#ff00fe')
 
     def test_latest_raw_frame_change_and_clear_even_after_result_is_saved(self):
         tree = ast.parse(Path('notes_counter.pyw').read_text(encoding='utf-8'))

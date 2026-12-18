@@ -31,6 +31,9 @@ class GameOverlayTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.config = Config(str(Path(temp.name) / 'config.json'))
         self.state = {'phase': 'confirmed', 'side': '1P', 'layout': '3172654'}
+        color_key = patch('src.game_overlay._USE_COLOR_KEY', False)
+        color_key.start()
+        self.addCleanup(color_key.stop)
 
     def test_legacy_config_defaults_and_new_settings_round_trip(self):
         Path(self.config.config_file).write_text('{}', encoding='utf-8')
@@ -216,7 +219,7 @@ class GameOverlayTests(unittest.TestCase):
         ))
 
     def test_daily_stats_has_no_today_heading(self):
-        self.assertNotIn("'TODAY'", inspect.getsource(DailyStatsOverlay.paintEvent))
+        self.assertNotIn("'TODAY'", inspect.getsource(DailyStatsOverlay.paint_content))
 
     def test_daily_stats_periods(self):
         modes = tuple(detect_mode)
@@ -373,6 +376,18 @@ class GameOverlayTests(unittest.TestCase):
                     self.assertGreaterEqual(py, safe_y)
                     self.assertLessEqual(px + width, safe_x + safe_w)
                     self.assertLessEqual(py + height, safe_y + safe_h)
+
+    def test_color_key_fallback_keys_out_only_empty_pixels(self):
+        with patch('src.game_overlay._USE_COLOR_KEY', True):
+            panel = DailyStatsOverlay()
+        self.addCleanup(panel.deleteLater)
+        panel.set_data({'playcount': 1, 'notes': 2, 'score_rate': '3.00%'})
+        panel.resize(*DAILY_STATS_SIZE)
+        image = panel.grab().toImage()
+        self.assertEqual(image.pixelColor(0, 0), OverlayWindow.COLOR_KEY)
+        center = image.pixelColor(DAILY_STATS_SIZE[0] // 2, DAILY_STATS_SIZE[1] // 2)
+        self.assertNotEqual(center, OverlayWindow.COLOR_KEY)
+        self.assertEqual(center.alpha(), 255)
 
     def test_native_panel_draws_colors_without_accepting_input(self):
         window = RandomLaneOverlay()
