@@ -98,17 +98,15 @@ def candidate_layouts_for_side(side):
         return ("1P_GRAPH_LEFT", "1P_GRAPH_RIGHT")
     return ("2P_GRAPH_LEFT", "2P_GRAPH_RIGHT")
 
-def detect_layout_anchor(bgr, side, anchor_template):
+def detect_layout_anchor(bgr, side, anchor_template, *, conversion=cv2.COLOR_BGR2GRAY):
     """Search only the two legal graph positions for the already-locked SIDE."""
     h, w = bgr.shape[:2]
     ah, aw = anchor_template.shape[:2]
-    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-
     scored = []
     for layout in candidate_layouts_for_side(side):
         roi_ref = anchor_search_roi(layout, aw, ah)
         x1, y1, x2, y2 = scale_rect_option(roi_ref, w, h)
-        search = gray[y1:y2, x1:x2]
+        search = cv2.cvtColor(bgr[y1:y2, x1:x2], conversion)
         score, loc = best_match_option(search, anchor_template)
         abs_pos = (x1 + loc[0], y1 + loc[1])
         scored.append((score, layout, abs_pos))
@@ -201,8 +199,8 @@ GET_READY_APPEAR_FRAMES = 3
 
 GET_READY_DISAPPEAR_FRAMES = 3
 
-def preprocess_get_ready(image):
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+def preprocess_get_ready(image, conversion=cv2.COLOR_BGR2GRAY):
+    gray = cv2.cvtColor(image, conversion)
     return cv2.GaussianBlur(gray, (3, 3), 0)
 
 def build_get_ready_templates(image):
@@ -220,7 +218,7 @@ def build_get_ready_templates(image):
 
     return templates
 
-def find_best_get_ready_match(frame, templates, side="1P"):
+def find_best_get_ready_match(frame, templates, side="1P", *, conversion=cv2.COLOR_BGR2GRAY):
     # Fast realtime search:
     # restrict matching to a small fixed ROI around the proven 1P GET READY
     # position instead of scanning the entire left half of 1920x1080.
@@ -238,8 +236,7 @@ def find_best_get_ready_match(frame, templates, side="1P"):
     x2 = max(x1 + 1, min(int(sx2), frame_w))
     y2 = max(y1 + 1, min(int(GET_READY_SEARCH_Y2 * frame_h / 1080), frame_h))
 
-    search_bgr = frame[y1:y2, x1:x2]
-    search = preprocess_get_ready(search_bgr)
+    search = preprocess_get_ready(frame[y1:y2, x1:x2], conversion)
     search_h, search_w = search.shape[:2]
 
     best = (-1.0, 0, 0, 0, 0, 1.0)
@@ -371,18 +368,19 @@ class PlayStartRecognizer:
             return self.option
         if rgb.shape[:2] != (1080, 1920):
             return None
-        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
         if not self.preplay:
             sh, sw = self.scratch.shape[:2]
             x1, y1, x2, y2 = scratch_roi_1920(side, sw, sh)
-            gray = cv2.cvtColor(bgr[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY)
+            gray = cv2.cvtColor(rgb[y1:y2, x1:x2], cv2.COLOR_RGB2GRAY)
             score, _ = match_one(gray, self.scratch, self.scratch_mask)
             self.scratch_count = self.scratch_count + 1 if score >= SCRATCH_THRESHOLD[side] else 0
             if self.scratch_count < SCRATCH_CONFIRM_FRAMES:
                 return None
             self.preplay = True
         if not self.visible and self.option is None:
-            score, layout, (ax, ay), _ = detect_layout_anchor(bgr, side, self.options['ANCHOR'])
+            score, layout, (ax, ay), _ = detect_layout_anchor(
+                rgb, side, self.options['ANCHOR'], conversion=cv2.COLOR_RGB2GRAY
+            )
             if score >= ANCHOR_THRESHOLD and layout == self.layout_candidate:
                 self.layout_count += 1
             else:
@@ -391,10 +389,10 @@ class PlayStartRecognizer:
             option = None
             if self.layout_count >= OPTION_CONFIRM_FRAMES:
                 rx1, ry1, rx2, ry2 = OPTION_REL
-                crop = bgr[max(0, ay + ry1):min(1080, ay + ry2),
+                crop = rgb[max(0, ay + ry1):min(1080, ay + ry2),
                            max(0, ax + rx1):min(1920, ax + rx2)]
                 if crop.size:
-                    result, _, _, _ = classify_option(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), self.options)
+                    result, _, _, _ = classify_option(cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY), self.options)
                     option = 'REGULAR' if result == 'UNKNOWN' else result
             if option and option == self.candidate:
                 self.candidate_count += 1
@@ -403,7 +401,9 @@ class PlayStartRecognizer:
             if self.candidate_count >= OPTION_CONFIRM_FRAMES:
                 self.option = option
 
-        score = find_best_get_ready_match(bgr, self.ready_templates, side)[0]
+        score = find_best_get_ready_match(
+            rgb, self.ready_templates, side, conversion=cv2.COLOR_RGB2GRAY
+        )[0]
         if not self.visible:
             self.appear_count = self.appear_count + 1 if score >= GET_READY_APPEAR_SCORE else 0
             if self.appear_count >= GET_READY_APPEAR_FRAMES:
