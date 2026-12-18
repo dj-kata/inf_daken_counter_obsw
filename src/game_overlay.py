@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import time
 
+import numpy as np
 from PySide6.QtCore import (QLibraryInfo, QRectF, QTime, Qt, QtMsgType, QUrl,
                             QUrlQuery, qInstallMessageHandler)
 from PySide6.QtGui import QBitmap, QColor, QFont, QImage, QPainter, QPen, QPixmap, QRegion
@@ -320,6 +321,11 @@ class OverlayWindow(QWidget):
         flat.fill(Qt.black)
         painter = QPainter(flat)
         painter.drawImage(0, 0, layer)
+        painter.end()
+        # Keep the key color in drawn content (e.g. user rival images) from turning transparent.
+        pixels = np.frombuffer(flat.bits(), np.uint32)
+        pixels[pixels == 0xFFFF00FF] = 0xFFFF00FE
+        painter = QPainter(flat)
         painter.setClipRegion(QRegion(flat.rect()) - QRegion(QBitmap.fromImage(layer.createAlphaMask())))
         painter.fillRect(flat.rect(), self.COLOR_KEY)
         painter.end()
