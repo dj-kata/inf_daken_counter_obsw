@@ -1,5 +1,7 @@
 # カタログHTTP試験導入と比較記録
 
+
+候補版の合否判定と統合結果は [INTEGRATION.md](INTEGRATION.md) を参照。
 基準は perf/recognition-and-overlays の 8a2267701fb2924d3019320817cb8c9dcaae146e。
 core は pyproject.toml の f3c955e18bb338a8cae355233984065642b80e83 固定版（0.3.0）。実験版はHTTPの参考のみ。
 Spout・WebSocketの計測値はGit移行前の同一内容の版で取得。移行後はHTTP関連の回帰試験を再実施。
