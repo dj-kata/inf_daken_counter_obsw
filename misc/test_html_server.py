@@ -2,6 +2,7 @@
 
 from http.client import HTTPConnection
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -48,10 +49,24 @@ class HtmlServerSocketTests(unittest.TestCase):
         finally:
             client.close()
 
-    def test_uses_core_server_without_port_reuse(self):
+    def test_uses_core_server_with_platform_port_reuse(self):
         self.assertIsInstance(self.server.httpd, LoopbackHTTPServer)
         self.assertEqual(self.server.httpd.server_address[0], "127.0.0.1")
-        self.assertFalse(self.server.httpd.allow_reuse_address)
+        # Windows では二重待受を避けるため無効、POSIX では TIME_WAIT 中の
+        # 再確保だけを許すため有効にする。
+        self.assertEqual(
+            self.server.httpd.allow_reuse_address, sys.platform != "win32"
+        )
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX の TIME_WAIT 再確保の確認")
+    def test_restart_same_port_immediately_after_request(self):
+        # 配信直後に停止して同じポートへ戻しても、TIME_WAIT で
+        # 再確保に失敗しないこと（ポート往復の回帰テスト）。
+        port = self.server.httpd.server_port
+        self.assertEqual(self.request("/template/overlay.html")[0], 200)
+        self.server.stop()
+        self.assertEqual(self.server.start(port), port)
+        self.assertEqual(self.request("/template/overlay.html")[0], 200)
 
     def test_preserves_overlay_and_shared_css_paths(self):
         self.assertEqual(self.request("/template/overlay.html"), (200, "no-cache", b"overlay"))

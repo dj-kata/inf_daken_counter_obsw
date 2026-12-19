@@ -2,6 +2,7 @@
 
 from functools import partial
 from pathlib import Path
+import sys
 import threading
 from urllib.parse import unquote, urlsplit
 
@@ -11,6 +12,19 @@ from src.logger import get_logger
 
 
 logger = get_logger(__name__)
+
+
+class _CatalogHTTPServer(LoopbackHTTPServer):
+    """カタログ配信用サーバー。
+
+    ポートを変更してすぐ元に戻すと、直前に配信した接続が TIME_WAIT に
+    残り、再確保に失敗することがある。POSIX の SO_REUSEADDR は
+    TIME_WAIT 中の再確保を許すだけで、待受中の別プロセスとは重ならない
+    ため有効化する。Windows では同じポートを二重に待受できてしまう
+    場合があるため、core の既定どおり無効のままにする。
+    """
+
+    allow_reuse_address = sys.platform != "win32"
 
 
 class _CatalogRequestHandler(NoCacheStaticRequestHandler):
@@ -51,7 +65,7 @@ class HtmlCatalogHTTPServer:
             application_root=self.application_root,
         )
         try:
-            self.httpd = LoopbackHTTPServer(port, handler)
+            self.httpd = _CatalogHTTPServer(port, handler)
         except OSError as error:
             logger.error(f"OBSカタログHTTPポート {port} を使用できません: {error}")
             self.httpd = None

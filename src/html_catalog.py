@@ -552,9 +552,13 @@ class HtmlCatalogWindow(QWidget):
                 self.port_spin.setValue(self.server_port)
             title = "OBS Templates" if self.language == "en" else "OBS用テンプレート"
             message = (
-                f"Port {requested_port} is already in use. Choose another port."
+                f"Port {requested_port} could not be used, so the previous "
+                "setting was kept. Wait a moment and try again, or choose "
+                "another port."
                 if self.language == "en"
-                else f"ポート {requested_port} は使用中です。別のポートを指定してください。"
+                else f"ポート {requested_port} を使用できないため、直前の設定を"
+                "維持しました。少し待って再試行するか、別のポートを"
+                "指定してください。"
             )
             QMessageBox.warning(self, title, message)
             self.update_port_status()
