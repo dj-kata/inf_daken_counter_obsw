@@ -34,6 +34,7 @@ class SpoutCapture:
     def __init__(self, frame_callback=None):
         self.read_interval = 0.0
         self.frame_callback = frame_callback
+        self._with_metadata = False
         self._thread = None
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
@@ -57,9 +58,10 @@ class SpoutCapture:
 
     def start(self, sender_name: str):
         sender_name = str(sender_name or "Spout_OBS_Filter").strip() or "Spout_OBS_Filter"
-        if self._thread and self._thread.is_alive() and sender_name == self._sender_name:
-            return False
-        if not self.stop():
+        if (self._thread and self._thread.is_alive() and not self._stop_event.is_set()
+                and sender_name == self._sender_name):
+            return True
+        if not self.stop(timeout=0):
             self._emit_status("error", "Spout受信スレッドを停止できませんでした")
             return False
         self._sender_name = sender_name
@@ -92,23 +94,28 @@ class SpoutCapture:
         self._thread.start()
         return True
 
-    def stop(self):
+    @property
+    def stopping(self):
+        return self._thread is not None and self._stop_event.is_set()
+
+    def stop(self, timeout=1.0):
         thread = self._thread
         self._stop_event.set()
         if thread and thread.is_alive() and thread is not threading.current_thread():
-            thread.join(timeout=1.0)
+            thread.join(timeout=timeout)
         stopped = thread is None or not thread.is_alive()
+        with self._lock:
+            self._connected = False
+            self._latest_frame = None
         if stopped:
             self._thread = None
             self._surface = None
-            with self._lock:
-                self._connected = False
-                self._latest_frame = None
         return stopped
 
-    def set_frame_callback(self, frame_callback):
+    def set_frame_callback(self, frame_callback, *, with_metadata=False):
         with self._lock:
             self.frame_callback = frame_callback
+            self._with_metadata = with_metadata
 
     def latest_sample(self):
         with self._lock:
@@ -294,6 +301,9 @@ class SpoutCapture:
 
                     size = (width, height)
                     if width <= 0 or height <= 0:
+                        texture_size = None
+                        with self._lock:
+                            self._latest_frame = None
                         self._stop_event.wait(0.01)
                         continue
 
@@ -351,15 +361,18 @@ class SpoutCapture:
                             rgb = cv2.cvtColor(pixels, cv2.COLOR_RGBA2RGB)
                         perf.finish("spout.rgb" if size == TARGET_SIZE else "spout.resize", began)
                         with self._lock:
+                            if self._stop_event.is_set():
+                                break
                             self._sequence += 1
                             self._completed_ns = time.perf_counter_ns()
                             self._latest_frame = rgb
                             frame_callback = self.frame_callback
+                            metadata = (self._generation, self._sequence) if self._with_metadata else ()
                         last_read_at = now
-                        if frame_callback is not None:
+                        if frame_callback is not None and not self._stop_event.is_set():
                             began = perf.start()
                             try:
-                                frame_callback(rgb)
+                                frame_callback(rgb, *metadata)
                             except Exception:
                                 callback_errors += 1
                                 if callback_errors == 1 or callback_errors % 100 == 0:

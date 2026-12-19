@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import copy
 import csv
 import datetime
@@ -72,6 +73,8 @@ class OfficialCsvImportPlan:
     corrected_charts: set[tuple] = field(default_factory=set)
     corrections: list["OfficialCsvCorrection"] = field(default_factory=list)
     unknown_charts: list[str] = field(default_factory=list)
+    storage: object = None
+    delete_targets: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -248,15 +251,18 @@ class OfficialCsvImporter:
     def build_plan(
         self, bests: list[OfficialCsvBest], style: play_style
     ) -> OfficialCsvImportPlan:
-        plan = OfficialCsvImportPlan()
+        db = self.result_database
+        with getattr(db, "_database_lock", nullcontext()):
+            plan = OfficialCsvImportPlan(storage=getattr(db, "database", None))
+            snapshot = list(db.results)
         saved_by_chart = {}
-        for index, saved in enumerate(self.result_database.results):
+        for index, saved in enumerate(snapshot):
             if not self._is_regular_best_result(saved):
                 continue
             key = calc_chart_lookup_key(
                 saved.title, saved.play_style, saved.difficulty, battle=False
             )
-            saved_by_chart.setdefault(key, []).append((index, saved))
+            saved_by_chart.setdefault(key, []).append((index, copy.copy(saved)))
 
         for best in bests:
             song = self._search_song(best.title, style, best.difficulty)
@@ -297,6 +303,8 @@ class OfficialCsvImporter:
             for index, saved in chart_results:
                 if result_exceeds_official(saved, best):
                     plan.delete_indexes.add(index)
+                    if plan.storage is not None:
+                        plan.delete_targets[getattr(saved, "id", None)] = self._expected(saved)
                     plan.corrected_charts.add(chart_key)
                     delete_count += 1
             if delete_count:
@@ -326,145 +334,204 @@ class OfficialCsvImporter:
                 )
         return plan
 
+    @staticmethod
+    def _expected(row):
+        # Only fields involved in best selection, correction or metadata changes.
+        return (row.title, row.play_style, row.difficulty, row.detect_mode, row.timestamp,
+                row.score, row.bp, row.lamp, row.dead, bool(row.judge),
+                row.registered_at, row.official_play_count)
+
+    @staticmethod
+    def _key(row):
+        return calc_chart_lookup_key(row.title, row.play_style, row.difficulty, battle=False)
+
     def apply(self, plan: OfficialCsvImportPlan, progress_callback=None) -> OfficialCsvImportResult:
-        original_results = list(self.result_database.results)
-        imported = 0
-        skipped = 0
-        total = len(plan.results)
-        try:
-            for index in sorted(plan.delete_indexes, reverse=True):
-                del self.result_database.results[index]
+        db = self.result_database
+        storage = db.database
+        official = {self._key(r): r for r in plan.results}
+        if plan.storage is not None and plan.storage is not storage:
+            raise RuntimeError("アカウントが変更されました。CSVを再確認してください")
 
-            current_bests = {}
-            dated_select_bests = set()
-            undated_select_bests = {}
-            chart_result_indexes = {}
-            official_play_counts = {}
-            for saved_index, saved in enumerate(self.result_database.results):
-                if not self._is_regular_best_result(saved):
+        # Recompute after a concurrent score edit, without repeating user callbacks.
+        # PLAY appends and image changes never require another pass.
+        for attempt in range(3):
+            with db._database_lock:
+                if storage is not db.database:
+                    raise RuntimeError("アカウントが変更されました")
+                revision = db._best_revision
+                snapshot = list(db.results)
+            rows = []
+            expected = {}
+            targets = {}
+            for live in snapshot:
+                if not self._is_regular_best_result(live):
                     continue
-                key = calc_chart_lookup_key(
-                    saved.title, saved.play_style, saved.difficulty, battle=False
-                )
-                exact_key = (key, saved.score, saved.bp, saved.lamp)
-                chart_result_indexes.setdefault(key, []).append(saved_index)
-                saved_official_count = getattr(saved, "official_play_count", None)
-                if saved_official_count is not None:
-                    official_play_counts[key] = max(
-                        official_play_counts.get(key, 0), saved_official_count
-                    )
-                if saved.detect_mode == detect_mode.select:
-                    if getattr(saved, "registered_at", None) is not None:
-                        dated_select_bests.add(exact_key)
-                    else:
-                        undated_select_bests.setdefault(exact_key, []).append(saved_index)
-                score, bp, lamp = current_bests.get(key, (None, None, None))
-                if isinstance(saved.score, int):
-                    score = saved.score if score is None else max(score, saved.score)
-                if saved.bp is not None and (not saved.judge or not saved.dead):
-                    bp = saved.bp if bp is None else min(bp, saved.bp)
-                if saved.lamp is not None and (
-                    lamp is None or saved.lamp.value > lamp.value
-                ):
-                    lamp = saved.lamp
-                current_bests[key] = (score, bp, lamp)
+                key = self._key(live)
+                if key not in official:
+                    continue
+                row = copy.copy(live)
+                if getattr(row, "id", None) is None:
+                    raise RuntimeError("未保存のスコアがあります。保存後に再確認してください")
+                expected[row.id] = self._expected(row)
+                if plan.storage is not None and result_exceeds_official(row, official[key]):
+                    targets[row.id] = expected[row.id]
+                else:
+                    rows.append(row)
+            if targets != plan.delete_targets or len(targets) != len(plan.delete_indexes):
+                raise RuntimeError("補正対象が変更されました。CSVを再確認してください")
 
-            for current, result in enumerate(plan.results, start=1):
-                key = calc_chart_lookup_key(
-                    result.title,
-                    result.play_style,
-                    result.difficulty,
-                    battle=False,
+            base = rows.copy()
+            summary = self._prepare(plan, rows, None if attempt else progress_callback)
+            changes = {new.id: new for old, new in zip(base, rows) if old is not new}
+            with db._database_lock:
+                if storage is not db.database:
+                    raise RuntimeError("アカウントが変更されました")
+                if revision != db._best_revision:
+                    continue
+                current = {r.id: self._expected(r) for r in db.results
+                           if getattr(r, "id", None) in expected and self._is_regular_best_result(r)}
+                if current != expected:
+                    continue
+                db.commit_csv(targets, changes, rows[len(base):])
+                return summary
+        raise RuntimeError("スコアが変更されました。CSVを再確認してください")
+
+    def _prepare(self, plan, rows, progress_callback):
+        imported = skipped = 0
+        total = len(plan.results)
+        current_bests = {}
+        dated_select_bests = set()
+        undated_select_bests = {}
+        chart_result_indexes = {}
+        official_play_counts = {}
+        for saved_index, saved in enumerate(rows):
+            if not self._is_regular_best_result(saved):
+                continue
+            key = calc_chart_lookup_key(
+                saved.title, saved.play_style, saved.difficulty, battle=False
+            )
+            exact_key = (key, saved.score, saved.bp, saved.lamp)
+            chart_result_indexes.setdefault(key, []).append(saved_index)
+            saved_official_count = getattr(saved, "official_play_count", None)
+            if saved_official_count is not None:
+                official_play_counts[key] = max(
+                    official_play_counts.get(key, 0), saved_official_count
                 )
-                current_score, current_bp, current_lamp = current_bests.get(
-                    key, (None, None, None)
-                )
-                is_update = current_score is None
-                if current_score is not None and result.score > current_score:
-                    is_update = True
-                if current_lamp is None or result.lamp.value > current_lamp.value:
-                    is_update = True
-                if result.bp is not None and (current_bp is None or result.bp < current_bp):
-                    is_update = True
-                exact_key = (key, result.score, result.bp, result.lamp)
-                can_fill_registered_at = (
-                    not is_update
-                    and result.registered_at is not None
-                    and exact_key not in dated_select_bests
-                    and bool(undated_select_bests.get(exact_key))
-                )
-                play_count_changed = (
-                    result.official_play_count is not None
-                    and official_play_counts.get(key) != result.official_play_count
-                )
-                metadata_updated = False
-                metadata_index = None
-                if not is_update and can_fill_registered_at:
-                    metadata_index = max(
-                        undated_select_bests[exact_key],
-                        key=lambda index: self.result_database.results[index].timestamp,
-                    )
-                    updated = copy.copy(self.result_database.results[metadata_index])
-                    updated.registered_at = result.registered_at
-                    self.result_database.results[metadata_index] = updated
+            if saved.detect_mode == detect_mode.select:
+                if getattr(saved, "registered_at", None) is not None:
                     dated_select_bests.add(exact_key)
+                else:
+                    undated_select_bests.setdefault(exact_key, []).append(saved_index)
+            score, bp, lamp = current_bests.get(key, (None, None, None))
+            if isinstance(saved.score, int):
+                score = saved.score if score is None else max(score, saved.score)
+            if saved.bp is not None and (not saved.judge or not saved.dead):
+                bp = saved.bp if bp is None else min(bp, saved.bp)
+            if saved.lamp is not None and (
+                lamp is None or saved.lamp.value > lamp.value
+            ):
+                lamp = saved.lamp
+            current_bests[key] = (score, bp, lamp)
+
+        for current, result in enumerate(plan.results, start=1):
+            key = calc_chart_lookup_key(
+                result.title,
+                result.play_style,
+                result.difficulty,
+                battle=False,
+            )
+            current_score, current_bp, current_lamp = current_bests.get(
+                key, (None, None, None)
+            )
+            is_update = current_score is None
+            if current_score is not None and result.score > current_score:
+                is_update = True
+            if current_lamp is None or result.lamp.value > current_lamp.value:
+                is_update = True
+            if result.bp is not None and (current_bp is None or result.bp < current_bp):
+                is_update = True
+            exact_key = (key, result.score, result.bp, result.lamp)
+            can_fill_registered_at = (
+                not is_update
+                and result.registered_at is not None
+                and exact_key not in dated_select_bests
+                and bool(undated_select_bests.get(exact_key))
+            )
+            play_count_changed = (
+                result.official_play_count is not None
+                and official_play_counts.get(key) != result.official_play_count
+            )
+            metadata_updated = False
+            metadata_index = None
+            if not is_update and can_fill_registered_at:
+                metadata_index = max(
+                    undated_select_bests[exact_key],
+                    key=lambda index: rows[index].timestamp,
+                )
+                updated = copy.copy(rows[metadata_index])
+                updated.registered_at = result.registered_at
+                rows[metadata_index] = updated
+                dated_select_bests.add(exact_key)
+                metadata_updated = True
+
+            if play_count_changed:
+                # 公式回数は最新CSVの値を正とする。古い値が残っている場合は
+                # 作業用コピーだけを差し替え、確定時に変更列を反映する。
+                for saved_index in chart_result_indexes.get(key, []):
+                    if getattr(
+                        rows[saved_index],
+                        "official_play_count",
+                        None,
+                    ) is None:
+                        continue
+                    updated = copy.copy(rows[saved_index])
+                    updated.official_play_count = None
+                    rows[saved_index] = updated
+                official_play_counts[key] = result.official_play_count
+                if not is_update and chart_result_indexes.get(key):
+                    if metadata_index is None:
+                        metadata_index = chart_result_indexes[key][-1]
+                    updated = copy.copy(rows[metadata_index])
+                    updated.official_play_count = result.official_play_count
+                    # 自己ベストに変化がなくても、回数と一緒に最終プレー日時を反映する。
+                    if result.registered_at is not None:
+                        updated.registered_at = result.registered_at
+                    rows[metadata_index] = updated
                     metadata_updated = True
 
-                if play_count_changed:
-                    # 公式回数は最新CSVの値を正とする。古い値が残っている場合は
-                    # コピー差し替えで消し、失敗時に元リストへ戻せるようにする。
-                    for saved_index in chart_result_indexes.get(key, []):
-                        if getattr(
-                            self.result_database.results[saved_index],
-                            "official_play_count",
-                            None,
-                        ) is None:
-                            continue
-                        updated = copy.copy(self.result_database.results[saved_index])
-                        updated.official_play_count = None
-                        self.result_database.results[saved_index] = updated
-                    official_play_counts[key] = result.official_play_count
-                    if not is_update and chart_result_indexes.get(key):
-                        if metadata_index is None:
-                            metadata_index = chart_result_indexes[key][-1]
-                        updated = copy.copy(self.result_database.results[metadata_index])
-                        updated.official_play_count = result.official_play_count
-                        # 自己ベストに変化がなくても、回数と一緒に最終プレー日時を反映する。
-                        if result.registered_at is not None:
-                            updated.registered_at = result.registered_at
-                        self.result_database.results[metadata_index] = updated
-                        metadata_updated = True
-
-                if not is_update and metadata_updated:
-                    imported += 1
-                elif not is_update:
-                    skipped += 1
-                elif self.result_database.add(result):
-                    imported += 1
-                    new_score = (
-                        result.score
-                        if current_score is None
-                        else max(current_score, result.score)
-                    )
-                    new_bp = current_bp
-                    if result.bp is not None:
-                        new_bp = (
-                            result.bp
-                            if current_bp is None
-                            else min(current_bp, result.bp)
-                        )
-                    new_lamp = current_lamp
-                    if current_lamp is None or result.lamp.value > current_lamp.value:
-                        new_lamp = result.lamp
-                    current_bests[key] = (new_score, new_bp, new_lamp)
+            if not is_update and metadata_updated:
+                imported += 1
+            elif not is_update:
+                skipped += 1
+            else:
+                # The local best already accounts for corrections and earlier CSV rows.
+                result = copy.copy(result)
+                rows.append(result)
+                new_index = len(rows) - 1
+                chart_result_indexes.setdefault(key, []).append(new_index)
+                if result.registered_at is not None:
+                    dated_select_bests.add(exact_key)
                 else:
-                    skipped += 1
-                if progress_callback:
-                    progress_callback(current, total)
-            self.result_database.save()
-        except Exception:
-            self.result_database.results = original_results
-            raise
+                    undated_select_bests.setdefault(exact_key, []).append(new_index)
+                imported += 1
+                new_score = (
+                    result.score
+                    if current_score is None
+                    else max(current_score, result.score)
+                )
+                new_bp = current_bp
+                if result.bp is not None:
+                    new_bp = (
+                        result.bp
+                        if current_bp is None
+                        else min(current_bp, result.bp)
+                    )
+                new_lamp = current_lamp
+                if current_lamp is None or result.lamp.value > current_lamp.value:
+                    new_lamp = result.lamp
+                current_bests[key] = (new_score, new_bp, new_lamp)
+            if progress_callback:
+                progress_callback(current, total)
         return OfficialCsvImportResult(
             imported=imported,
             skipped=skipped,

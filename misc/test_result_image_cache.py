@@ -260,14 +260,39 @@ class ResultImageCacheTests(unittest.TestCase):
             self.assertTrue(self.save_image_method()(window, detailed_result=detail))
         self.assertTrue(Path(result.image_path).is_file())
 
+    def test_statistics_never_fetch_bpim2_for_cache_or_file(self):
+        from src.classes import play_style, difficulty
+        from src.result import DetailedResult
+        save = self.save_image_method()
+        for enabled in (True, False):
+            for cache_only in (True, False):
+                with self.subTest(enabled=enabled, cache_only=cache_only):
+                    result, window, _ = self.save_fixture()
+                    result.play_style = play_style.sp
+                    result.difficulty = difficulty.another
+                    result.notes = 1000
+                    detail = DetailedResult(None, result, level=12)
+                    window.config.write_statistics = enabled
+                    window.config.enable_sp11_difficulty_display = False
+                    window.config.enable_katate_difficulty_display = False
+                    writer = Mock(return_value=self.image)
+                    window.result_stats_writer = SimpleNamespace(write_statistics=writer)
+                    with patch("src.result._fetch_bpim2_bpi") as fetch, patch.object(self.db, "save"):
+                        self.assertEqual(save(window, detailed_result=detail, cache_only=cache_only),
+                                         not cache_only)
+                        fetch.assert_not_called()
+                    self.assertEqual(writer.call_count, int(enabled))
+                    self.assertTrue(self.db._cached_result_image(result).is_file())
+
     def test_statistics_failure_falls_back_to_image_without_statistics(self):
         result, window, detail = self.save_fixture()
         result.notes = None
         detail.songinfo = None
         detail.level = 12
-        detail.bpi_detail = SimpleNamespace(
+        detail.get_bpi_detail = Mock(return_value=SimpleNamespace(
             value=None, label='BPI', arena_average_text=None, arena_averages=None
-        )
+        ))
+        window.config.enable_sp11_difficulty_display = False
         window.config.write_statistics = True
         window.config.enable_katate_difficulty_display = False
         window.result_stats_writer = SimpleNamespace(
@@ -275,6 +300,8 @@ class ResultImageCacheTests(unittest.TestCase):
         )
         with patch.object(self.db, 'save'):
             self.assertTrue(self.save_image_method()(window, detailed_result=detail))
+        detail.get_bpi_detail.assert_called_once_with(allow_fetch=False)
+        window.result_stats_writer.write_statistics.assert_called_once()
         with Image.open(result.image_path) as saved:
             self.assertEqual(saved.getpixel((0, 0)), self.image.getpixel((0, 0)))
 

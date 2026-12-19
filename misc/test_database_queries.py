@@ -241,7 +241,7 @@ class DatabaseQueryTests(unittest.TestCase):
                 "TEST SONG", play_style.sp, difficulty.another
             )
         query.assert_called_once()
-        server.update_history_cursong_data.assert_called_once_with(history)
+        server.update_history_cursong_data.assert_called_once_with(history, generation=server.generation)
         self.assertEqual(history["counter_play_count"], 2)
         self.assertIsNone(history["official_play_count"])
         self.assertEqual(history["last_played_at"], "2026/11/28 12:34")

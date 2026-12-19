@@ -91,6 +91,9 @@ class OBSWebSocketManager(QObject):
         """設定をセット"""
         self.config = config
         self.ui = load_ui_text(config)
+        if not self.is_spout_capture() and not self.spout_capture.stop(timeout=0):
+            logger.warning("Spout停止未完了。設定変更を保留します")
+            return False
         if self.is_direct_capture():
             capture_cls = self._direct_capture_class()
             if self.direct_capture is None or not isinstance(self.direct_capture, capture_cls):
@@ -109,11 +112,11 @@ class OBSWebSocketManager(QObject):
             self.spout_capture.read_interval = (
                 1 / int(rate) if rate in ("15", "20") and not config.enable_random_lane_analysis else 0.0
             )
-            self.spout_capture.start(getattr(config, "spout_sender_name", "Spout_OBS_Filter"))
-        else:
-            self.spout_capture.stop()
+            if not self.spout_capture.start(getattr(config, "spout_sender_name", "Spout_OBS_Filter")):
+                return False
         self._next_direct_capture_probe_at = 0.0
         logger.info(f"OBS WebSocket config set: {config.websocket_host}:{config.websocket_port}")
+        return True
 
     def is_direct_capture(self) -> bool:
         return bool(
@@ -126,7 +129,7 @@ class OBSWebSocketManager(QObject):
         return bool(self.config and getattr(self.config, 'capture_method', '') == 'spout')
 
     def set_spout_frame_callback(self, frame_callback):
-        self.spout_capture.set_frame_callback(frame_callback)
+        self.spout_capture.set_frame_callback(frame_callback, with_metadata=True)
 
     def _direct_capture_class(self):
         if self.config and getattr(self.config, 'capture_method', 'direct_window_legacy') == 'direct_window_legacy':
@@ -151,7 +154,7 @@ class OBSWebSocketManager(QObject):
 
     def is_capture_ready(self) -> bool:
         """メインループがキャプチャを試行してよい状態か。"""
-        if not self.config:
+        if not self.config or self.spout_capture.stopping:
             return False
         if self.is_direct_capture():
             return True
@@ -238,17 +241,18 @@ class OBSWebSocketManager(QObject):
             
             return False
     
-    def disconnect(self):
+    def disconnect(self, timeout=0.1):
         """OBSから切断"""
         logger.info("Disconnecting from OBS WebSocket")
         
         # 監視スレッドを停止
-        if not self.stop_monitor():
+        if not self.stop_monitor(timeout=timeout):
             return False
 
+        if not self.spout_capture.stop(timeout=0):
+            return False
         if self.direct_capture and hasattr(self.direct_capture, "close"):
             self.direct_capture.close()
-        self.spout_capture.stop()
         
         # 接続を切断
         if self.client:
@@ -280,7 +284,7 @@ class OBSWebSocketManager(QObject):
         
         logger.info("Connection monitor thread started")
     
-    def stop_monitor(self):
+    def stop_monitor(self, timeout=0.1):
         """接続監視スレッドを停止"""
         self.monitor_running = False
         self.stop_event.set()
@@ -288,7 +292,7 @@ class OBSWebSocketManager(QObject):
         thread = self.monitor_thread
         if thread and thread is not threading.current_thread():
             # 接続APIのタイムアウト中はQtイベントループを塞がず、呼び出し側で再確認する。
-            thread.join(timeout=0.1)
+            thread.join(timeout=timeout)
             if thread.is_alive():
                 logger.warning("OBS接続監視スレッドの停止を待機しています")
                 return False
@@ -408,7 +412,7 @@ class OBSWebSocketManager(QObject):
     
     def is_monitor_source_configured(self) -> bool:
         """監視対象ソースが設定されているかチェック"""
-        if not self.config:
+        if not self.config or self.spout_capture.stopping:
             return False
         if self.is_direct_capture():
             return True
