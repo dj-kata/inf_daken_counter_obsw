@@ -135,6 +135,7 @@ build_exe_options = {
         "src.random_lane_templates",
         "src.spout_capture",
         "src.performance",
+        "stream_helper_core.network_info",
         "src.mobile_http_server",
         "src.game_overlay",
         "src.webengine_runtime",
