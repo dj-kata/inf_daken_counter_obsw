@@ -382,8 +382,8 @@ class MainWindow(MainWindowUI):
         self._pending_average_release = None
         self._active_imports = set()
         self._switching_account = False
-        self._resource_stop = resource_stop or threading.Event()
         self._closing = False
+        self._resource_stop = resource_stop if resource_stop is not None else threading.Event()
         self._shutdown_complete = False
         self._waiting_for_capture = False
         self._shutdown_pending = {}
@@ -2023,10 +2023,10 @@ class MainWindow(MainWindowUI):
             if answer != QMessageBox.Yes:
                 event.ignore()
                 return
-        self._resource_stop.set()
         self._closing = True
         self._bpim2_retries.clear()
         self._bpim2_requests.clear()
+        self._resource_stop.set()
         event.ignore()
         self.setEnabled(False)
         self.statusBar().showMessage("終了処理中...")
