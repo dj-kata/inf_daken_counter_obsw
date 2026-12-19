@@ -10,6 +10,8 @@ from PySide6.QtCore import QObject, QTimer
 from PySide6.QtWidgets import QApplication
 from PySide6.QtMultimedia import QAudioFormat, QtAudio
 
+from stream_helper_core import voice_audio as shared_audio
+
 from src import voice_audio as audio
 
 
@@ -64,13 +66,18 @@ class VoiceAudioTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_app_reexports_shared_helpers(self):
+        for name in ('audio_output_devices', 'resolve_audio_device', 'wav_pcm', 'apply_pan'):
+            with self.subTest(name=name):
+                self.assertIs(getattr(audio, name), getattr(shared_audio, name))
+
     def test_device_ids_and_descriptions_and_default_selection(self):
         device = Mock()
         device.id.return_value = b'headphones'
         device.description.return_value = 'Headphones'
         device.isNull.return_value = False
-        with patch.object(audio.QMediaDevices, 'audioOutputs', return_value=[device]), \
-                patch.object(audio.QMediaDevices, 'defaultAudioOutput', return_value=device):
+        with patch.object(shared_audio.QMediaDevices, 'audioOutputs', return_value=[device]), \
+                patch.object(shared_audio.QMediaDevices, 'defaultAudioOutput', return_value=device):
             identifier = b'headphones'.hex()
             self.assertEqual(audio.audio_output_devices(), [(identifier, 'Headphones')])
             self.assertIs(audio.resolve_audio_device(identifier), device)
@@ -81,7 +88,7 @@ class VoiceAudioTests(unittest.TestCase):
     def test_no_default_output_reports_failure(self):
         device = Mock()
         device.isNull.return_value = True
-        with patch.object(audio.QMediaDevices, 'defaultAudioOutput', return_value=device):
+        with patch.object(shared_audio.QMediaDevices, 'defaultAudioOutput', return_value=device):
             with self.assertRaisesRegex(RuntimeError, 'ありません'):
                 audio.resolve_audio_device('')
 

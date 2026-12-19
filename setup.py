@@ -137,6 +137,7 @@ build_exe_options = {
         "src.spout_capture",
         "src.performance",
         "stream_helper_core.network_info",
+        "stream_helper_core.voice_audio",
         "src.mobile_http_server",
         "src.game_overlay",
         "src.webengine_runtime",

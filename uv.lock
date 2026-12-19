@@ -536,7 +536,7 @@ dependencies = [
     { name = "pillow" },
     { name = "pyside6" },
     { name = "spoutgl", marker = "sys_platform == 'win32'" },
-    { name = "stream-helper-core", extra = ["updates"] },
+    { name = "stream-helper-core", extra = ["audio", "updates"] },
     { name = "websockets" },
 ]
 
@@ -555,7 +555,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=12.1.0" },
     { name = "pyside6", specifier = ">=6.10.2" },
     { name = "spoutgl", marker = "sys_platform == 'win32'", specifier = ">=0.1.1" },
-    { name = "stream-helper-core", extras = ["updates"], url = "https://github.com/dj-kata/stream_helper_core/archive/16b886cc812b7a5248cfb045fa7ba364682bda6c.tar.gz" },
+    { name = "stream-helper-core", extras = ["updates", "audio"], url = "https://github.com/dj-kata/stream_helper_core/archive/e46bfe86a8c2cef140f9e4b49d04e633ed18f66f.tar.gz" },
     { name = "websockets", specifier = ">=16.0" },
 ]
 
@@ -3788,10 +3788,14 @@ wheels = [
 [[package]]
 name = "stream-helper-core"
 version = "0.3.0"
-source = { url = "https://github.com/dj-kata/stream_helper_core/archive/16b886cc812b7a5248cfb045fa7ba364682bda6c.tar.gz" }
-sdist = { hash = "sha256:12426dc95685efda03b81990e77050a49e1252fbed9bd0800052ef0266dbe68c" }
+source = { url = "https://github.com/dj-kata/stream_helper_core/archive/e46bfe86a8c2cef140f9e4b49d04e633ed18f66f.tar.gz" }
+sdist = { hash = "sha256:85a6f143f53120c224bf886f44affced171841cd5012051a9bd8e1b891d954ff" }
 
 [package.optional-dependencies]
+audio = [
+    { name = "numpy" },
+    { name = "pyside6" },
+]
 updates = [
     { name = "packaging" },
     { name = "requests" },
@@ -3800,15 +3804,17 @@ updates = [
 [package.metadata]
 requires-dist = [
     { name = "numpy", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'spout'", specifier = ">=1.26" },
+    { name = "numpy", marker = "extra == 'audio'", specifier = ">=1.26" },
     { name = "obsws-python", marker = "extra == 'obs'", specifier = ">=1.8,<2" },
     { name = "packaging", marker = "extra == 'updates'", specifier = ">=24" },
     { name = "pyside6", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'spout'", specifier = ">=6.7" },
+    { name = "pyside6", marker = "extra == 'audio'", specifier = ">=6.7" },
     { name = "pyside6", marker = "extra == 'qt'", specifier = ">=6.7" },
     { name = "requests", marker = "extra == 'updates'", specifier = ">=2.32.4,<3" },
     { name = "spoutgl", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'spout'", specifier = "==0.1.1" },
     { name = "websockets", marker = "extra == 'websocket'", specifier = ">=15" },
 ]
-provides-extras = ["qt", "updates", "websocket", "obs", "spout"]
+provides-extras = ["qt", "audio", "updates", "websocket", "obs", "spout"]
 
 [[package]]
 name = "striprtf"
