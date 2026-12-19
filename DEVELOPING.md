@@ -29,11 +29,16 @@ ZIPが不要な場合は `make sync` でビルド・準備・同期だけを実�
 
 ## inf-notebookのリソース更新
 
-アプリの起動時と同じ認証情報を使い、Windows版Pythonで次を実行すると、GUIを起動せずに `infnotebook/resources` を更新できます。
+アプリの起動時と同じ認証情報を使い、Windows版Pythonで次を実行すると、GUIを起動せずに上流の `resources.resources_dirname` が指すディレクトリを更新できます。
 
 ```bash
 python misc/update_infnotebook_resources.py
 ```
+
+GUI・手動更新ともに、検査済みの本体を置換してから更新時刻を保存します。
+終了時は通信を待たず、未完了の更新は次回の確認時に再取得します。
+強制終了で残った `.part` は読み込みません。既に破損して起動時のインポートに失敗するファイルや、
+旧方式で本体と更新時刻が食い違ったファイルの自動復旧は対象外です。
 
 各ファイルの「更新」「最新」「失敗」を表示し、失敗があれば終了コード1を返します。
 `songinfo.infdc` を再生成するには、更新後に `python misc/update_db.py` を実行します。

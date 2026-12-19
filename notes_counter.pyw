@@ -79,7 +79,7 @@ from src.otoge_input_viewer_client import OtogeInputViewerClient
 from src.single_instance import SingleInstanceLock
 from src.theme import apply_application_theme, semantic_text_color
 
-from src.infnotebook_resources import RESOURCE_FILES, download_latestresource
+from src.infnotebook_resources import update_and_reload
 
 try:
     with open('version.txt', 'r') as f:
@@ -2023,6 +2023,7 @@ class MainWindow(MainWindowUI):
                 event.ignore()
                 return
         self._closing = True
+        resource_stop.set()
         self._bpim2_retries.clear()
         self._bpim2_requests.clear()
         event.ignore()
@@ -2290,24 +2291,22 @@ class MainWindow(MainWindowUI):
             "bpi_sp.txt, bpi_dp.txtを出力しました。ファイルを開いてコピー&ペーストしてください。"
         )
 
+resource_stop = threading.Event()
+
+
 def check_resource():
-    storage_acc = StorageAccessor()
-    logger.debug('check_resource start')
-    for filename, load_func in RESOURCE_FILES:
-        if download_latestresource(storage_acc, filename) and load_func:
-            logger.debug(f"check ok, {filename}")
-            load_func()
-    logger.debug('end')
+    update_and_reload(StorageAccessor(), resource_stop)
+
 
 def main(config=None, updater=None):
     """メイン関数"""
-    import threading
+    resource_stop.clear()
     threading.Thread(target=check_resource, daemon=True).start()
-    # check_resource()
 
     # WebEngine is loaded lazily when a log overlay is first displayed.
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv)
+    app.aboutToQuit.connect(resource_stop.set)
     app.setStyle("Fusion")  # モダンなスタイルを適用
     apply_application_theme(app, config.theme if config is not None else 'system')
     
