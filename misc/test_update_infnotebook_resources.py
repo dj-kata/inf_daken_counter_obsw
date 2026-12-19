@@ -163,6 +163,39 @@ class ResourceUpdateTests(unittest.TestCase):
                 self.run_update(0, "更新")
                 self.assertEqual(timestamp.read_text(), "v2")
 
+    def test_cli_invalid_memo_and_frame_never_replace(self):
+        previous = gzip.compress(pickle.dumps({"version": 1}))
+        timestamp = self.path.with_suffix(".res.timestamp")
+        raw = pickle.dumps({"version": 2}, protocol=4)
+        self.assertEqual(raw[2:3], pickle.FRAME)
+        bad_frame = raw[:3] + len(raw).to_bytes(8, "little") + raw[11:]
+        for bad in (b"h\x01.", bad_frame):
+            for existing in (True, False):
+                with self.subTest(data=bad[:3], existing=existing):
+                    if existing:
+                        self.path.write_bytes(previous)
+                        timestamp.write_text("v1")
+                    else:
+                        self.path.unlink(missing_ok=True)
+                        timestamp.unlink(missing_ok=True)
+                    self.storage.download_resource.side_effect = (
+                        lambda n, p: Path(p).write_bytes(gzip.compress(bad))
+                    )
+                    self.run_update(1, "失敗")
+                    if existing:
+                        self.assertEqual(self.path.read_bytes(), previous)
+                        self.assertEqual(timestamp.read_text(), "v1")
+                    else:
+                        self.assertFalse(self.path.exists())
+                        self.assertFalse(timestamp.exists())
+                    self.storage.download_resource.side_effect = (
+                        lambda n, p: Path(p).write_bytes(NEW)
+                    )
+                    self.run_update(0, "更新")
+                    self.assertEqual(self.path.read_bytes(), NEW)
+                    self.assertEqual(timestamp.read_text(), "v2")
+                    self.run_update(0, "最新")
+
     def test_invalid_first_download_leaves_no_resource(self):
         self.path.unlink()
         self.storage.download_resource.side_effect = lambda n, p: Path(p).write_bytes(gzip.compress(b"N0."))
@@ -264,7 +297,7 @@ class ResourceUpdateTests(unittest.TestCase):
 
         self.storage.download_resource.side_effect = lambda n, p: Path(p).write_bytes(NEW)
         with patch.object(self.updater, "RESOURCE_FILES", [(self.path.name, reload)]), \
-                patch.object(self.updater, "_validate", side_effect=lambda *args: stop.set()):
+                patch.object(self.updater, "_validate", side_effect=lambda *args, **kwargs: stop.set()):
             self.updater.update_and_reload(self.storage, stop)
         reload.assert_not_called()
 

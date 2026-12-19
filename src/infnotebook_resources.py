@@ -54,7 +54,24 @@ def _staging_path(target, suffix=".part"):
         path.unlink(missing_ok=True)
 
 
-def _validate(path, filename):
+def _check_references(ops, size):
+    """Check memo references and frame sizes without unpickling manual downloads."""
+    memo = set()
+    for op, arg, pos in ops:
+        if op.name == "FRAME":
+            # The frame payload follows a one-byte opcode and an eight-byte length.
+            if pos + 9 + arg > size:
+                raise ValueError("Truncated pickle frame")
+        elif op.name == "MEMOIZE":
+            memo.add(len(memo))
+        elif op.name in ("PUT", "BINPUT", "LONG_BINPUT"):
+            memo.add(arg)
+        elif op.name in ("GET", "BINGET", "LONG_BINGET") and arg not in memo:
+            raise ValueError("Missing pickle memo entry")
+        yield op, arg, pos
+
+
+def _validate(path, filename, *, will_load=False):
     if filename == musicnamechanges_filename:
         changes = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(changes, list) or not all(
@@ -68,7 +85,11 @@ def _validate(path, filename):
     data = gzip.decompress(path.read_bytes())
     marks = []
     depth = 0
-    for op, arg, pos in pickletools.genops(data):
+    ops = pickletools.genops(data)
+    # The GUI already checks these in the real reader before replacing the file.
+    if not will_load:
+        ops = _check_references(ops, len(data))
+    for op, arg, pos in ops:
         if op.name == "PROTO" and arg > pickle.HIGHEST_PROTOCOL:
             raise ValueError("Unsupported pickle protocol")
         before = op.stack_before
@@ -108,7 +129,7 @@ def download_latestresource(storage, filename, stop=None, load_func=None):
     if target.is_file() and timestamp.is_file() and timestamp.read_text() == latest:
         return False
 
-    suffix = ".part.res" if load_func else ".part"
+    suffix = ".part.res" if load_func is not None else ".part"
     with _staging_path(target, suffix) as staged:
         if cancelled():
             return False
@@ -116,10 +137,10 @@ def download_latestresource(storage, filename, stop=None, load_func=None):
             raise OSError("Resource download failed")
         if cancelled():
             return False
-        _validate(staged, filename)
+        _validate(staged, filename, will_load=load_func is not None)
         if cancelled():
             return False
-        publish = load_func(staged) if load_func else None
+        publish = load_func(staged) if load_func is not None else None
         if cancelled():
             return False
         os.replace(staged, target)
