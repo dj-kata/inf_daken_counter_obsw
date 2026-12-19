@@ -2,7 +2,19 @@
 """
 from src.classes import *
 
-judge_digits = [20910,8415,19635,18615,17085,20655,23205,13515,24225,23205]
+# プレー中の数字の左上・右上・中央・左下・右下の明暗 → (数字, 白画素数)
+judge_digits = {
+    (1, 1, 0, 1, 1): ('0', 82),
+    (0, 0, 1, 0, 0): ('1', 33),
+    (0, 1, 1, 1, 0): ('2', 77),
+    (0, 1, 1, 0, 1): ('3', 73),
+    (0, 1, 0, 0, 1): ('4', 67),
+    (1, 0, 1, 0, 1): ('5', 81),
+    (1, 0, 1, 1, 1): ('6', 91),
+    (0, 1, 1, 0, 0): ('7', 53),
+    (1, 1, 1, 1, 1): ('8', 95),
+    (1, 1, 1, 0, 1): ('9', 91),
+}
 hash_digits = [
     'a800800080002000', # 0
     '9966666666666666', # 1
@@ -26,6 +38,14 @@ class PosIsPlay:
         play_mode.sp_2p_nograph: (1206, 943),
         play_mode.dp_l:          (244,  872),
         play_mode.dp_r:          (1607, 872),
+        play_mode.sp_1p_l_new:       (605,  932),
+        play_mode.sp_1p_r_new:       (1022, 932),
+        play_mode.sp_1p_nograph_new: (573,  935),
+        play_mode.sp_2p_l_new:       (826,  932),
+        play_mode.sp_2p_r_new:       (1243, 932),
+        play_mode.sp_2p_nograph_new: (1275, 935),
+        play_mode.dp_l_new:          (249,  826),
+        play_mode.dp_r_new:          (1597, 827),
     }
 
     @classmethod
@@ -45,6 +65,14 @@ class PosPlayJudge:
         play_mode.sp_2p_nograph: (1223, 969),
         play_mode.dp_l:          (262,  898),
         play_mode.dp_r:          (1643, 898),
+        play_mode.sp_1p_l_new:       (640,  958),
+        play_mode.sp_1p_r_new:       (1057, 958),
+        play_mode.sp_1p_nograph_new: (608,  961),
+        play_mode.sp_2p_l_new:       (844,  958),
+        play_mode.sp_2p_r_new:       (1261, 958),
+        play_mode.sp_2p_nograph_new: (1293, 961),
+        play_mode.dp_l_new:          (267,  852),
+        play_mode.dp_r_new:          (1632, 853),
     }
 
     @classmethod

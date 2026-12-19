@@ -257,23 +257,25 @@ class detect_mode(Enum):
     '''オプション画面'''
 
 class play_mode(Enum):
-    """プレー画面のモード用Enum"""
+    """プレー画面のレイアウト。SPのl/rはBGAの位置、DPのl/rは判定欄の位置。"""
     sp_1p_l = 0
-    '''1P側、グラフが左'''
     sp_1p_r = 1
-    '''1P側、グラフが右'''
     sp_1p_nograph = 2
-    '''1P側、グラフなし'''
     sp_2p_l = 3
-    '''2P側、グラフが左'''
     sp_2p_r = 4
-    '''2P側、グラフが右'''
     sp_2p_nograph = 5
-    '''2P側、グラフなし'''
     dp_l = 6
-    '''DP、グラフが左'''
     dp_r = 7
-    '''DP、グラフが右'''
+
+    # 新フレームではJUDGEの見出しと判定内訳の位置が変わる。
+    sp_1p_l_new = 8
+    sp_1p_r_new = 9
+    sp_1p_nograph_new = 10
+    sp_2p_l_new = 11
+    sp_2p_r_new = 12
+    sp_2p_nograph_new = 13
+    dp_l_new = 14
+    dp_r_new = 15
 
 class config_autosave_image(Enum):
     '''リザルト画像の自動保存に関する設定'''

@@ -1162,6 +1162,7 @@ class MainWindow(MainWindowUI):
         else:
             play_mode = self.screen_reader.is_play()
             if play_mode:
+                self.last_play_mode = play_mode
                 return detect_mode.play
             else:
                 return detect_mode.init
@@ -1222,7 +1223,6 @@ class MainWindow(MainWindowUI):
         if new_mode == detect_mode.play and old_mode != detect_mode.play: # プレー画面の先頭で実行
             self._pending_average_release = None
             self.otoge_input_viewer_client.start_play()
-            self.last_play_mode = self.screen_reader.detect_playside()
             song = self.song_database.search(
                 title=self.screen_reader.last_select_title,
                 play_style=self.screen_reader.last_select_style,
