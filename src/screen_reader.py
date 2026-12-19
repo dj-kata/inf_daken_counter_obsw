@@ -376,7 +376,11 @@ class ScreenReader:
             return ''
 
         # JPEG圧縮で輪郭が崩れると0と5などの白画素数が重なるため、まず字形で区別する。
-        shape = (pixels[2, 1], pixels[2, 9], pixels[5, 5], pixels[8, 1], pixels[8, 9])
+        # 1画素の乱れで6・8・9を取り違えないよう、各点の周囲3×3で多数決を取る。
+        shape = tuple(
+            np.count_nonzero(pixels[y - 1:y + 2, x - 1:x + 2]) >= 5
+            for y, x in ((2, 1), (2, 9), (5, 5), (8, 1), (8, 9))
+        )
         match = judge_digits.get(shape)
         if match is None:
             return '?'
