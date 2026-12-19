@@ -118,6 +118,7 @@ build_exe_options = {
         "src.classes",
         "src.funcs",
         "src.logger",
+        "stream_helper_core.loopback_http",
         "src.obs_control",
         "src.result",
         "src.database_sqlite",
