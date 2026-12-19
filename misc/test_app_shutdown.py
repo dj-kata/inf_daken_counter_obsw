@@ -34,7 +34,7 @@ class AppShutdownTests(unittest.TestCase):
 
     def test_capture_is_stopped_before_dependencies_and_completion(self):
         window = SimpleNamespace(
-            _waiting_for_capture=True, _obs_disconnected=True, _rival_shutdown_complete=True,
+            _waiting_for_capture=True, _shutdown_pending={}, _shutdown_pool=None, statusBar=Mock(),
             _shutdown_complete=False, shutdown_retry_timer=Mock(), close=Mock(),
             obs_manager=Mock(), voice_guidance=Mock(), _shutdown_dependencies=Mock(),
         )
@@ -51,9 +51,8 @@ class AppShutdownTests(unittest.TestCase):
 
     def test_songinfo_download_does_not_delay_shutdown(self):
         window = SimpleNamespace(
-            _obs_disconnected=True,
+            _shutdown_pending={}, _shutdown_pool=None,
             _waiting_for_capture=False,
-            _rival_shutdown_complete=True,
             songinfo_update_thread=Mock(is_alive=Mock(return_value=True)),
             voice_guidance=Mock(is_finished=Mock(return_value=True)),
             shutdown_retry_timer=None,

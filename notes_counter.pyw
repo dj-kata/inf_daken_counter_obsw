@@ -380,11 +380,13 @@ class MainWindow(MainWindowUI):
         self.voice_guidance = VoiceGuidance(self.config)
         self.otoge_input_viewer_client = OtogeInputViewerClient()
         self._pending_average_release = None
+        self._active_imports = set()
+        self._switching_account = False
         self._closing = False
         self._shutdown_complete = False
         self._waiting_for_capture = False
-        self._obs_disconnected = False
-        self._rival_shutdown_complete = False
+        self._shutdown_pending = {}
+        self._shutdown_pool = None
         self.songinfo_update_thread = None
         self.shutdown_retry_timer = None
         self._voice_obs_startup_checked = False
@@ -423,6 +425,7 @@ class MainWindow(MainWindowUI):
         self._last_import = None
         self._select_retry = None
         self._bpim2_requests = {}
+        self._bpim2_retries = {}
         '''BPIM2取得中の譜面キー。選曲画面で同じ曲を連打しないためのガード。'''
         self._pending_select_bpim2_args = None
         '''選曲画面でカーソル停止待ち中の譜面キー。'''
@@ -692,14 +695,14 @@ class MainWindow(MainWindowUI):
 
     def switch_account(self, account_id):
         """プレーログ、ライバル情報、画像保存先を指定アカウントへ切り替える。"""
-        if account_id == self.config.selected_account_id:
+        if self._switching_account or self._closing or account_id == self.config.selected_account_id:
             return
         if self._pending_saves:
             self.refresh_account_menu()
             self.statusBar().showMessage("未保存の記録を再試行してから切り替えてください", 10000)
             return
         csv_worker = getattr(self, "_official_csv_worker", None)
-        if self.current_mode in (detect_mode.play, detect_mode.result) or (
+        if self._active_imports or self.current_mode in (detect_mode.play, detect_mode.result) or (
             csv_worker is not None and csv_worker.isRunning()
         ):
             self.refresh_account_menu()
@@ -713,40 +716,81 @@ class MainWindow(MainWindowUI):
             self.score_viewer.close()
             self.score_viewer = None
 
-        self.rival_manager.prepare_switch()
-        self.result_database.switch_storage(
-            self.config.account_database_path(account_id),
-            self.config.account_playlog_path(account_id),
-        )
-        if not self.config.select_account(account_id):
-            return
-        self.rival_images = RivalImage.load_all(self.config.selected_account)
-        self.config.save_config()
-
-        self.rival_manager.switch_database(
-            self.result_database.database,
-            self.config.account_rival_cache_path(),
-        )
-        self.rival_manager.start_fetch(self.config.rivals)
+        server = self.result_database.ws_server
+        future = server.begin_account_switch() if server else None
+        self._switching_account = True
+        self._bpim2_retries.clear()
+        self._bpim2_requests.clear()
+        self.setEnabled(False)
+        self.main_timer.stop()
         self.select_bpim2_timer.stop()
-        self._pending_select_bpim2_args = None
-        self._scheduled_select_bpim2_args = None
-        self._select_retry = None
-        self._last_import = None
-        self.result_pre = None
-        self._select_overlay_data = {}
-        self.last_saved_song = "---"
-        self.set_today_judge()
-        self.result_database.broadcast_today_updates_data(self.start_time_with_offset)
-        self.result_database.broadcast_graph_data(self.start_time_with_offset)
-        self.result_database.broadcast_today_stats_data(self.start_time_with_offset)
-        if self.result_database.ws_server is not None:
-            self.result_database.ws_server.update_history_cursong_data({})
-        self.refresh_account_ui()
+        self._continue_account_switch(target, future)
+
+    def _continue_account_switch(self, target, future):
+        if (future and not future.done()) or not self.rival_manager.shutdown():
+            QTimer.singleShot(25, lambda: self._continue_account_switch(target, future))
+            return
+        db = self.result_database
+        old_id = self.config.selected_account_id
+        old_storage = db.database
         message = self.ui.account.switched.format(name=target["name"])
+        initial = {}
+        try:
+            if future:
+                future.result()
+            account_id = target["id"]
+            if not self.config.select_account(account_id):
+                raise RuntimeError("アカウントが存在しません")
+            try:
+                db.switch_storage(self.config.account_database_path(account_id),
+                                  self.config.account_playlog_path(account_id))
+            except Exception:
+                if db.database is old_storage:
+                    self.config.select_account(old_id)
+                raise
+            self.config.save_config()
+        except Exception:
+            message = "アカウント切替または設定保存に失敗しました"
+            logger.exception(message)
+
+        # Rebuild from the actual selection even if opening the requested DB failed.
+        self._pending_select_bpim2_args = self._scheduled_select_bpim2_args = None
+        self._select_retry = self._last_import = self.result_pre = None
+        self.current_option = None
+        self._select_overlay_data = {}
+        self._broadcast_rival_images = []
+        self.rival_images = []
+        self.last_saved_song = "---"
+        try:
+            self.rival_manager.switch_database(db.database, self.config.account_rival_cache_path())
+            self.rival_manager.start_fetch(self.config.rivals)
+            self.rival_images = RivalImage.load_all(self.config.selected_account)
+            self.set_today_judge()
+            self.refresh_account_ui()
+            if db.ws_server:
+                start = self.start_time_with_offset
+                initial["today_updates"] = db.get_today_updates_data(start)
+                initial["graph"] = db.get_graph_data(start)
+                initial["today_stats"] = db.get_today_stats_data(start)
+        except Exception:
+            message = "アカウントの表示更新に失敗しました"
+            logger.exception(message)
+        ready = db.ws_server.finish_account_switch(initial) if db.ws_server else None
+        self._finish_account_switch(ready, message)
+
+    def _finish_account_switch(self, future, message):
+        if future and not future.done():
+            QTimer.singleShot(25, lambda: self._finish_account_switch(future, message))
+            return
+        if future and future.exception():
+            message = "WebSocket配信の再開に失敗しました"
+            logger.error("%s: %s", message, future.exception())
+        self._switching_account = False
+        self.setEnabled(True)
+        self.main_timer.start()
         self.statusBar().showMessage(message, 5000)
         logger.info(message)
-    
+
     def open_obs_dialog(self):
         """OBS制御設定ダイアログを開く"""
         dialog = OBSControlDialog(self.config, self.obs_manager, self)
@@ -1607,6 +1651,9 @@ class MainWindow(MainWindowUI):
     def _store_bpim2(self, result, bpi_detail, key, attempt=0):
         if self._closing or key != self._bpim2_fetch_key(result):
             return
+        # A newer answer for this storage and row supersedes even a failed write.
+        row_key = key[1:3]
+        self._bpim2_retries.pop(row_key, None)
         db = self.result_database
         try:
             if not db.update_bpim2(key[1], result, bpi_detail):
@@ -1614,8 +1661,15 @@ class MainWindow(MainWindowUI):
         except Exception:
             logger.exception("BPIM2保存に失敗")
             if attempt < 2:
-                QTimer.singleShot(1000 << attempt,
-                                  lambda: self._store_bpim2(result, bpi_detail, key, attempt + 1))
+                token = object()
+                self._bpim2_retries[row_key] = token
+
+                def retry():
+                    if self._bpim2_retries.get(row_key) is token:
+                        del self._bpim2_retries[row_key]
+                        self._store_bpim2(result, bpi_detail, key, attempt + 1)
+
+                QTimer.singleShot(1000 << attempt, retry)
             return
         if db.current_history and db.current_history[:3] == key[3:6]:
             db.broadcast_history_cursong_data(*db.current_history)
@@ -1942,6 +1996,10 @@ class MainWindow(MainWindowUI):
     def closeEvent(self, event):
         """アプリ終了時に実行する処理"""
         worker = getattr(self, "_official_csv_worker", None)
+        if self._active_imports or self._switching_account:
+            self.statusBar().showMessage("データ取込・アカウント切替の終了を待ってください", 5000)
+            event.ignore()
+            return
         if worker and worker.isRunning():
             QMessageBox.warning(
                 self,
@@ -1965,6 +2023,8 @@ class MainWindow(MainWindowUI):
                 event.ignore()
                 return
         self._closing = True
+        self._bpim2_retries.clear()
+        self._bpim2_requests.clear()
         event.ignore()
         self.setEnabled(False)
         self.statusBar().showMessage("終了処理中...")
@@ -1981,76 +2041,99 @@ class MainWindow(MainWindowUI):
         self._finish_shutdown()
 
     def _shutdown_dependencies(self):
-        self.otoge_input_viewer_client.stop()
-        self.voice_guidance.shutdown()
-        self._rival_shutdown_complete = self.rival_manager.shutdown()
-        self.random_lane_analysis.set_enabled(False)
-        self.game_overlay.close()
-        self.html_catalog_server.stop()
+        """Run once after Spout has released its context. Only unfinished stops are polled."""
+        from concurrent.futures import ThreadPoolExecutor
 
-        # アプリ終了時のOBS処理
-        self.execute_obs_triggers('app_end')
+        def optional(name, action, *args, **kwargs):
+            try:
+                action(*args, **kwargs)
+            except Exception:
+                logger.exception("終了時の%sに失敗", name)
 
-        # グローバルホットキーの解除
-        self.remove_global_hotkeys()
-        
-        # OBS接続を切断（監視スレッドも停止）
-        self._obs_disconnected = self.obs_manager.disconnect()
-
-        # ウィンドウ位置を保存
-        self.save_window_geometry()
-
-        # 終了時ツイート
+        optional("OBS終了トリガー", self.execute_obs_triggers, "app_end")
+        optional("ホットキー解除", self.remove_global_hotkeys)
+        optional("ウィンドウ位置保存", self.save_window_geometry)
         if self.config.enable_autotweet:
-            self.tweet()
-
-        # csv出力
-        csv_path = self.config.csv_export_path or None
-        self.result_database.write_best_csv(csv_path=csv_path)
-
-        if bpim2_savecache is not None:
-            bpim2_savecache()
-        
-        # スコアビューワを終了
+            optional("ツイート", self.tweet)
         if self.score_viewer is not None:
-            self.score_viewer.close()
+            optional("スコアビューワ終了", self.score_viewer.close)
 
-        # WebSocketサーバーとHTMLサーバーを停止
-        if hasattr(self.result_database, 'shutdown_servers'):
-            self.result_database.shutdown_servers()
+        # Keep blocking file operations and server joins off the Qt event loop.
+        # Serialize the export before closing the SQLite connection.
+        pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="shutdown")
+        self._shutdown_pool = pool
+        db = self.result_database
+        csv_path = self.config.csv_export_path or None
+
+        def background(action, before=None):
+            future = None
+
+            def poll():
+                nonlocal future
+                if future is None:
+                    if before is not None and not before.done():
+                        return False
+                    future = pool.submit(action)
+                    return False
+                if not future.done():
+                    return False
+                done, future = future, None
+                return done.result() is not False
+            return poll
+
+        export = pool.submit(optional, "CSV出力", db.write_best_csv, csv_path=csv_path)
+        self._shutdown_pending = {
+            "OIV": lambda: self.otoge_input_viewer_client.stop(timeout=0),
+            "音声停止要求": self.voice_guidance.shutdown,
+            "ライバル取得": self.rival_manager.shutdown,
+            "レーン解析": lambda: self.random_lane_analysis.set_enabled(False),
+            "オーバーレイ": self.game_overlay.close,
+            "OBS": lambda: self.obs_manager.disconnect(timeout=0),
+            "カタログ": background(self.html_catalog_server.stop),
+            "CSV・配信停止": background(db.shutdown_servers, export),
+        }
+        if bpim2_savecache is not None:
+            self._shutdown_pending["BPIM2"] = background(
+                lambda: optional("BPIM2キャッシュ保存", bpim2_savecache))
 
     def _finish_shutdown(self):
         if self._shutdown_complete:
             return
-        if self._waiting_for_capture:
-            if not self.obs_manager.spout_capture.stop(timeout=0):
+        timer = self.shutdown_retry_timer
+        if timer is not None:
+            timer.stop()
+        try:
+            if self._waiting_for_capture:
+                if not self.obs_manager.spout_capture.stop(timeout=0):
+                    self.statusBar().showMessage("終了待機中: Spout")
+                    return
+                self._shutdown_dependencies()
+                self._waiting_for_capture = False
+
+            for name, stop in list(self._shutdown_pending.items()):
+                try:
+                    if stop() is not False:
+                        del self._shutdown_pending[name]
+                except Exception:
+                    logger.exception("%sの停止に失敗。再試行します", name)
+
+            waiting = list(self._shutdown_pending)
+            thread = getattr(getattr(self, "result_database", None), "ws_thread", None)
+            if thread and thread.is_alive():
+                waiting.append("WebSocket")
+            if not self.voice_guidance.is_finished():
+                waiting.append("音声")
+            if waiting:
+                self.statusBar().showMessage("終了待機中: " + "、".join(waiting))
                 return
-            self._waiting_for_capture = False
-            self.shutdown_retry_timer.stop()
-            self._shutdown_dependencies()
-            self.shutdown_retry_timer.start(100)
-            if not self._obs_disconnected:
-                return
-        thread = getattr(getattr(self, "result_database", None), "ws_thread", None)
-        if thread and thread.is_alive():
-            return
-        if not self._obs_disconnected:
-            if not self.obs_manager.is_monitor_stopped():
-                return
-            self._obs_disconnected = self.obs_manager.disconnect()
-        if not self._rival_shutdown_complete:
-            self._rival_shutdown_complete = self.rival_manager.shutdown()
-        if (
-            not self._obs_disconnected
-            or not self._rival_shutdown_complete
-            or not self.voice_guidance.is_finished()
-        ):
-            return
-        if self.shutdown_retry_timer is not None:
-            self.shutdown_retry_timer.stop()
-        logger.info("アプリケーション終了")
-        self._shutdown_complete = True
-        self.close()
+            if self._shutdown_pool is not None:
+                self._shutdown_pool.shutdown(wait=False)
+            logger.info("アプリケーション終了")
+            self._shutdown_complete = True
+            self.close()
+        finally:
+            if timer is not None and not self._shutdown_complete:
+                timer.start(100)
 
     def tweet(self):
         '''成果ツイート'''

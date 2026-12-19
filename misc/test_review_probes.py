@@ -149,6 +149,8 @@ class ReviewProbes(unittest.TestCase):
             self.addCleanup(guard.stop)
         for name in ("main_loop", "on_mode_changed", "process_result_mode", "_persist_record"):
             setattr(w, name, MethodType(gui.window_method(name), w))
+        w._active_imports = set()
+        w._switching_account = w._closing = False
         w._finished_play = None
         w.otoge_input_viewer_client.finish_play.return_value = None
         w.detect_current_mode.return_value = detect_mode.result
@@ -306,6 +308,7 @@ class ReviewProbes(unittest.TestCase):
         w = self.window()
         w._closing = False
         w._bpim2_requests = {}
+        w._bpim2_retries = {}
         w.config.selected_account_id = 1
         thread = Mock()
         for name, value in dict(OneResult=OneResult, copy=copy, threading=thread).items():

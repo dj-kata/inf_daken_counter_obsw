@@ -31,90 +31,69 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from src.ui_jp import UIText
 
-class ImageImportWorker(QThread):
-    """画像読み込み処理を行うワーカースレッド"""
-    # シグナル定義
-    progress = Signal(int, int)  # (現在の処理数, 総数)
-    finished = Signal(int, int)  # (登録数, 総数)
-    error = Signal(str)
-    
-    def __init__(self, folder_path, screen_reader, result_database):
-        super().__init__()
-        self.folder_path = folder_path
-        self.screen_reader = screen_reader
-        self.result_database = result_database
-        self._is_cancelled = False
-    
-    def cancel(self):
-        """処理をキャンセル"""
-        self._is_cancelled = True
-    
-    def run(self):
-        """スレッドで実行される処理"""
-        try:
-            import glob
-            from pathlib import Path
-            
-            # pngファイルを取得
-            png_files = glob.glob(str(Path(self.folder_path) / "*.png"))
-            
-            registered_count = 0
-            total_count = len(png_files)
-            
-            for i, png_file in enumerate(png_files):
-                if self._is_cancelled:
-                    break
-                
-                # 進捗通知
-                self.progress.emit(i + 1, total_count)
-                
-                self.screen_reader.update_screen_from_file(png_file)
-                if self.screen_reader.is_result():
-                    r = self.screen_reader.read_result_screen()
-                    if r:
-                        # logger.info(f'[RESULT] {r}')
-                        r.result.timestamp = os.path.getmtime(png_file)
-                        if self.result_database.persist_one(r.result) == "saved":
-                            registered_count += 1
-            
-            # 完了通知
-            self.finished.emit(registered_count, total_count)
-        except Exception as e:
-            self.error.emit(str(e))
+class ImportWorker(QThread):
+    progress = Signal(int, int)
 
-class PklImportWorker(QThread):
-    """pklファイル読み込み処理を行うワーカースレッド"""
-    # シグナル定義
-    progress = Signal(int, int)  # (現在の処理数, 総数)
-    finished = Signal(int, int)  # (登録数, 総数)
-    error = Signal(str)
-    
-    def __init__(self, pkl_path, result_database):
+    def __init__(self, result_database):
         super().__init__()
-        self.pkl_path = pkl_path
         self.result_database = result_database
-        self._is_cancelled = False
-    
+        self.storage = result_database.database
+        self.registered = self.total = 0
+        self.failure = None
+        self.cancelled = False
+
     def cancel(self):
-        """処理をキャンセル"""
-        self._is_cancelled = True
-    
+        self.cancelled = True
+
     def run(self):
-        """スレッドで実行される処理"""
         try:
-            results, total_count = load_v2_results(self.pkl_path)
-            registered_count = 0
-            for i, result in enumerate(results):
-                if self._is_cancelled:
+            inputs, self.total = self.inputs()
+            for index, item in enumerate(inputs, 1):
+                if self.cancelled:
                     break
-                # 進捗通知
-                self.progress.emit(i + 1, total_count)
-                if self.result_database.persist_one(result) == "saved":
-                    registered_count += 1
-            # 完了通知
-            self.finished.emit(registered_count, total_count)
-        except Exception as e:
-            self.error.emit(str(e))
+                self.progress.emit(index, self.total)
+                row = self.read(item)
+                if self.cancelled:
+                    break
+                if row is not None:
+                    status = self.result_database.persist_one(row, expected_storage=self.storage)
+                    self.registered += int(status == "saved")
+        except Exception as exc:
+            self.failure = str(exc) or type(exc).__name__
+            logger.exception("取込中止（保存済み%d件）", self.registered)
+
+
+class ImageImportWorker(ImportWorker):
+    def __init__(self, folder_path, result_database):
+        super().__init__(result_database)
+        self.folder_path = folder_path
+
+    def inputs(self):
+        from pathlib import Path
+        self.reader = ScreenReader()
+        paths = sorted(Path(self.folder_path).glob("*.png"))
+        return paths, len(paths)
+
+    def read(self, path):
+        self.reader.update_screen_from_file(str(path))
+        if self.reader.is_result():
+            detail = self.reader.read_result_screen()
+            if detail and detail.result:
+                detail.result.timestamp = path.stat().st_mtime
+                return detail.result
+
+
+class PklImportWorker(ImportWorker):
+    def __init__(self, pkl_path, result_database):
+        super().__init__(result_database)
+        self.pkl_path = pkl_path
+
+    def inputs(self):
+        return load_v2_results(self.pkl_path)
+
+    def read(self, item):
+        return item
+
 
 class ConfigDialog(QDialog):
     """設定ダイアログクラス"""
@@ -122,6 +101,7 @@ class ConfigDialog(QDialog):
     def __init__(self, config: Config, result_database:ResultDatabase=None, screen_reader:ScreenReader=None, parent=None, live_result=None):
         super().__init__(parent)
         
+        self._active_imports = getattr(parent, "_active_imports", set())
         self.config = config
         self.ui:UIText = load_ui_text(config)
         self.result_database = result_database
@@ -888,6 +868,43 @@ class ConfigDialog(QDialog):
         if dir_path:
             self.csv_export_path_edit.setText(dir_path)
 
+    def _start_import(self, worker):
+        self._active_imports.add(worker)
+        self.import_button.setEnabled(False)
+        self.pkl_import_button.setEnabled(False)
+        worker.finished.connect(self._import_finished)
+        worker.start()
+
+    def _import_finished(self):
+        self._release_import(self.sender())
+
+    def _release_import(self, worker):
+        if worker.isRunning():
+            QTimer.singleShot(50, lambda: self._release_import(worker))
+            return
+        self._active_imports.discard(worker)
+        prefix = "pkl_" if worker is self.pkl_import_worker else ""
+        getattr(self, prefix + "import_progress").hide()
+        cancel = getattr(self, prefix + "import_cancel_button")
+        cancel.hide()
+        cancel.setEnabled(True)
+        self.import_button.setEnabled(True)
+        self.pkl_import_button.setEnabled(True)
+        message = self.ui.data_import.completed_format.format(total=worker.total, registered=worker.registered)
+        if worker.failure or worker.cancelled:
+            message = f"{worker.failure or 'キャンセル'}（保存済み{worker.registered}件）"
+        getattr(self, prefix + "import_status_label").setText(message)
+
+    def reject(self):
+        if not self._active_imports:
+            super().reject()
+
+    def closeEvent(self, event):
+        if self._active_imports:
+            event.ignore()
+        else:
+            super().closeEvent(event)
+
     def on_import_from_images(self):
         """画像からリザルトを登録"""
         if not self.result_database or not self.screen_reader:
@@ -910,12 +927,10 @@ class ConfigDialog(QDialog):
     
         # ワーカースレッドの作成と開始
         self.import_worker = ImageImportWorker(
-            folder_path, self.screen_reader, self.result_database
+            folder_path, self.result_database
         )
         self.import_worker.progress.connect(self.on_import_progress)
-        self.import_worker.finished.connect(self.on_import_finished)
-        self.import_worker.error.connect(self.on_import_error)
-        self.import_worker.start()
+        self._start_import(self.import_worker)
 
     def on_cancel_import(self):
         """インポート処理をキャンセル"""
@@ -929,22 +944,6 @@ class ConfigDialog(QDialog):
         self.import_progress.setMaximum(total)
         self.import_progress.setValue(current)
         self.import_status_label.setText(f"{self.ui.status.processing} {current}/{total}")
-
-    def on_import_finished(self, registered_count, total_count):
-        """処理完了"""
-        self.import_progress.setVisible(False)
-        self.import_cancel_button.setVisible(False)
-        self.import_button.setEnabled(True)
-        self.import_status_label.setText(self.ui.data_import.completed_format.format(total=total_count, registered=registered_count))
-        logger.info(f"画像インポート完了: {registered_count}/{total_count}")
-
-    def on_import_error(self, error_message):
-        """エラー発生"""
-        self.import_progress.setVisible(False)
-        self.import_cancel_button.setVisible(False)
-        self.import_button.setEnabled(True)
-        self.import_status_label.setText(f"{self.ui.message.error_title}: {error_message}")
-        logger.error(f"画像読み込みエラー: {error_message}")
 
     def on_import_from_pkl(self):
         """pklファイルからリザルトを登録"""
@@ -974,9 +973,7 @@ class ConfigDialog(QDialog):
         # ワーカースレッドの作成と開始
         self.pkl_import_worker = PklImportWorker(pkl_path, self.result_database)
         self.pkl_import_worker.progress.connect(self.on_pkl_import_progress)
-        self.pkl_import_worker.finished.connect(self.on_pkl_import_finished)
-        self.pkl_import_worker.error.connect(self.on_pkl_import_error)
-        self.pkl_import_worker.start()
+        self._start_import(self.pkl_import_worker)
 
     def on_cancel_pkl_import(self):
         """pklインポート処理をキャンセル"""
@@ -990,22 +987,6 @@ class ConfigDialog(QDialog):
         self.pkl_import_progress.setMaximum(total)
         self.pkl_import_progress.setValue(current)
         self.pkl_import_status_label.setText(f"{self.ui.status.processing} {current}/{total}")
-
-    def on_pkl_import_finished(self, registered_count, total_count):
-        """pkl処理完了"""
-        self.pkl_import_progress.setVisible(False)
-        self.pkl_import_cancel_button.setVisible(False)
-        self.pkl_import_button.setEnabled(True)
-        self.pkl_import_status_label.setText(self.ui.data_import.completed_format.format(total=total_count, registered=registered_count))
-        logger.info(f"pklインポート完了: {registered_count}/{total_count}")
-
-    def on_pkl_import_error(self, error_message):
-        """pklエラー発生"""
-        self.pkl_import_progress.setVisible(False)
-        self.pkl_import_cancel_button.setVisible(False)
-        self.pkl_import_button.setEnabled(True)
-        self.pkl_import_status_label.setText(f"{self.ui.message.error_title}: {error_message}")
-        logger.error(f"pkl読み込みエラー: {error_message}")
 
     def load_config_values(self):
         """設定値を読み込んでUIに反映"""
@@ -1166,6 +1147,8 @@ class ConfigDialog(QDialog):
 
     def accept(self):
         """OKボタン押下時の処理"""
+        if self._active_imports:
+            return
         # UIから設定値を取得してConfigに保存
         
         self.config.enable_voice_guidance = self.enable_voice_guidance_check.isChecked()

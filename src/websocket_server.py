@@ -61,6 +61,8 @@ class DataWebSocketServer:
         self._topics = {}
         self._encoded = {}
         self._stopping = False
+        self.generation = 0
+        self._switching = False
         self._startup = self._shutdown = None
         self.start_error = None
         for topic in TOPICS:
@@ -70,10 +72,58 @@ class DataWebSocketServer:
     def _attribute(topic):
         return topic if topic == "rival_images" else topic + "_data"
 
-    def _publish(self, topic, data):
+    def begin_account_switch(self):
+        """Freeze producers immediately. The returned future fences in-flight sends."""
+        with self._lock:
+            if self._switching or self._stopping:
+                raise RuntimeError("WebSocketの切替または終了処理中です")
+            self._switching = True
+            self.generation += 1
+            self._incoming = Pending()
+        return asyncio.run_coroutine_threadsafe(self._quiesce(), self.loop)
+
+    async def _quiesce(self):
+        self._encoded.clear()
+        for topic in TOPICS:
+            setattr(self, self._attribute(topic), None)
+        for queue in self._queues.values():
+            queue.items.clear()
+        writers = tuple(self._writers.values())
+        for writer in writers:
+            writer.cancel()
+        await asyncio.gather(*writers, return_exceptions=True)
+        # Tasks cancelled before their first turn never enter _write's finally.
+        self._queues.clear()
+        self._writers.clear()
+
+    def finish_account_switch(self, initial=None):
+        return asyncio.run_coroutine_threadsafe(self._resume(initial or {}), self.loop)
+
+    async def _resume(self, initial):
+        states = {
+            "random_lane": {"phase": "waiting"}, "rival_images": {"items": []},
+            "option": {"option": "", "gauge": "", "play_style": ""},
+            "history_cursong": {}, "today_updates": {"items": []},
+            "today_stats": {}, "graph": {},
+        }
+        states.update(initial)
+        with self._lock:
+            if self._stopping or not self._switching:
+                return
+            for topic in TOPICS:
+                setattr(self, self._attribute(topic), states[topic])
+            self.generation += 1
+            self._switching = False
+        # No await between installing the new state and queuing subscriptions.
+        for client in tuple(self.clients):
+            self._queue_snapshot(client)
+
+    def _publish(self, topic, data, generation=None):
         # Producers hand over completed snapshots and never mutate them.
         with self._lock:
-            if self._stopping or self.loop is None:
+            if self._stopping or self._switching or self.loop is None:
+                return
+            if generation is not None and generation != self.generation:
                 return
             schedule = not self._incoming.items
             overflow = not self._incoming.put(topic, data)
@@ -95,7 +145,7 @@ class DataWebSocketServer:
             self._deliver(topic, data)
 
     def _deliver(self, topic, data):
-        if self._stopping:
+        if self._stopping or self._switching:
             return
         if perf.enabled:
             perf.count("ws.generated." + topic)
@@ -128,7 +178,7 @@ class DataWebSocketServer:
 
     async def _write(self, client, queue):
         try:
-            while queue.items:
+            while queue.items and not self._switching:
                 topic, _, message = queue.items.popitem(last=False)[1]
                 began = perf.start()
                 async with asyncio.timeout(2):
@@ -153,21 +203,25 @@ class DataWebSocketServer:
         await self.send_latest_data(websocket)
 
     async def send_latest_data(self, websocket):
-        if websocket not in self.clients:
+        self._queue_snapshot(websocket)
+        await asyncio.sleep(0)
+
+    def _queue_snapshot(self, websocket):
+        if self._switching or self._stopping or websocket not in self.clients:
             return
-        for topic in self._topics[websocket]:
+        for topic in self._topics.get(websocket, TOPICS):
             data = getattr(self, self._attribute(topic))
             if data is not None:
                 self._enqueue(websocket, topic, data)
-        await asyncio.sleep(0)
 
     async def unregister_client(self, websocket):
         self.clients.discard(websocket)
         self._topics.pop(websocket, None)
-        writer = self._writers.pop(websocket, None)
+        writer = self._writers.get(websocket)
         if writer:
             writer.cancel()
             await asyncio.gather(writer, return_exceptions=True)
+            self._writers.pop(websocket, None)
         self._queues.pop(websocket, None)
 
     async def handler(self, websocket):
@@ -217,50 +271,50 @@ class DataWebSocketServer:
                 self._shutdown = asyncio.run_coroutine_threadsafe(self._stop(), self.loop)
             return self._shutdown
 
-    def update_graph_data(self, data):
-        self._publish("graph", data)
+    def update_graph_data(self, data, *, generation=None):
+        self._publish("graph", data, generation)
 
     async def broadcast_graph_data(self, data):
         self._deliver("graph", data)
         await asyncio.sleep(0)
 
-    def update_option_data(self, data):
-        self._publish("option", data)
+    def update_option_data(self, data, *, generation=None):
+        self._publish("option", data, generation)
 
     async def broadcast_option_data(self, data):
         self._deliver("option", data)
         await asyncio.sleep(0)
 
-    def update_today_updates_data(self, data):
-        self._publish("today_updates", data)
+    def update_today_updates_data(self, data, *, generation=None):
+        self._publish("today_updates", data, generation)
 
     async def broadcast_today_updates_data(self, data):
         self._deliver("today_updates", data)
         await asyncio.sleep(0)
 
-    def update_history_cursong_data(self, data):
-        self._publish("history_cursong", data)
+    def update_history_cursong_data(self, data, *, generation=None):
+        self._publish("history_cursong", data, generation)
 
     async def broadcast_history_cursong_data(self, data):
         self._deliver("history_cursong", data)
         await asyncio.sleep(0)
 
-    def update_today_stats_data(self, data):
-        self._publish("today_stats", data)
+    def update_today_stats_data(self, data, *, generation=None):
+        self._publish("today_stats", data, generation)
 
     async def broadcast_today_stats_data(self, data):
         self._deliver("today_stats", data)
         await asyncio.sleep(0)
 
-    def update_random_lane_data(self, data):
-        self._publish("random_lane", data)
+    def update_random_lane_data(self, data, *, generation=None):
+        self._publish("random_lane", data, generation)
 
     async def broadcast_random_lane_data(self, data):
         self._deliver("random_lane", data)
         await asyncio.sleep(0)
 
-    def update_rival_images(self, data):
-        self._publish("rival_images", data)
+    def update_rival_images(self, data, *, generation=None):
+        self._publish("rival_images", data, generation)
 
     async def broadcast_rival_images(self, data):
         self._deliver("rival_images", data)

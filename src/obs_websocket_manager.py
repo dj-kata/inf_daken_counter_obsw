@@ -241,12 +241,12 @@ class OBSWebSocketManager(QObject):
             
             return False
     
-    def disconnect(self):
+    def disconnect(self, timeout=0.1):
         """OBSから切断"""
         logger.info("Disconnecting from OBS WebSocket")
         
         # 監視スレッドを停止
-        if not self.stop_monitor():
+        if not self.stop_monitor(timeout=timeout):
             return False
 
         if not self.spout_capture.stop(timeout=0):
@@ -284,7 +284,7 @@ class OBSWebSocketManager(QObject):
         
         logger.info("Connection monitor thread started")
     
-    def stop_monitor(self):
+    def stop_monitor(self, timeout=0.1):
         """接続監視スレッドを停止"""
         self.monitor_running = False
         self.stop_event.set()
@@ -292,7 +292,7 @@ class OBSWebSocketManager(QObject):
         thread = self.monitor_thread
         if thread and thread is not threading.current_thread():
             # 接続APIのタイムアウト中はQtイベントループを塞がず、呼び出し側で再確認する。
-            thread.join(timeout=0.1)
+            thread.join(timeout=timeout)
             if thread.is_alive():
                 logger.warning("OBS接続監視スレッドの停止を待機しています")
                 return False

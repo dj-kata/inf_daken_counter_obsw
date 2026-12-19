@@ -118,13 +118,15 @@ def _ws_broadcast(ws_method_name: str, *, return_data: bool = False):
     def decorator(func):
         @functools.wraps(func)
         def wrapper(self, *args, **kwargs):
-            if self.ws_server is None and not return_data:
+            server = self.ws_server
+            generation = getattr(server, "generation", None)
+            if server is None and not return_data:
                 return
             data = None
             try:
                 data = func(self, *args, **kwargs)
-                if self.ws_server is not None:
-                    getattr(self.ws_server, ws_method_name)(data)
+                if server is not None and self.ws_server is server:
+                    getattr(server, ws_method_name)(data, generation=generation)
             except Exception as e:
                 logger.error(f"{func.__name__} エラー: {traceback.format_exc()}")
             if return_data:
@@ -320,8 +322,8 @@ class ResultDatabase:
                     self.ws_loop.call_soon_threadsafe(self.ws_loop.stop)
 
             if not getattr(self, "_ws_shutdown_requested", False):
-                self._ws_shutdown_requested = True
                 self.ws_server.stop().add_done_callback(stopped)
+                self._ws_shutdown_requested = True
         with self._mobile_api_lock:
             if self.mobile_http_server:
                 self.mobile_http_server.stop()
@@ -380,6 +382,9 @@ class ResultDatabase:
         """履歴データをWebSocketで配信し、選曲オーバーレイでも使えるよう返す。"""
         if not title or style is None or difficulty is None:
             return None
+        publisher = self.ws_server
+        generation = getattr(publisher, "generation", None)
+        storage = self.database
         args = (title, style, difficulty, battle, playspeed, allscratch, regularspeed)
         settings = tuple(getattr(self.config, name, False) for name in (
             "include_legacy_v2_logs", "enable_katate_difficulty_display",
@@ -396,10 +401,15 @@ class ResultDatabase:
         try:
             paths = {}
             data = self.get_history_cursong_data(*args, image_paths=paths)
-            if self.ws_server is not None:
-                self.ws_server.update_history_cursong_data(data)
-            self.current_history = args
-            self._history_cache = (key, rivals, paths, data, self.ws_server)
+            with self._database_lock:
+                if storage is not self.database or publisher is not self.ws_server:
+                    return None
+                if publisher is not None:
+                    if generation != publisher.generation:
+                        return None
+                    publisher.update_history_cursong_data(data, generation=generation)
+                self.current_history = args
+                self._history_cache = (key, rivals, paths, data, publisher)
             return data
         except Exception:
             self._history_cache = None
@@ -609,15 +619,18 @@ class ResultDatabase:
         self._invalidate_levels()
 
     @perf.timed
-    def persist_one(self, result):
+    def persist_one(self, result, *, expected_storage=None):
         """Return saved, duplicate or rejected. Storage failures propagate for retry."""
         with self._database_lock:
+            if expected_storage is not None and expected_storage is not self.database:
+                raise RuntimeError("保存先が変更されたため取込を中止しました")
             count = len(self.results)
             # Only a result can replace an unknown-option row in place.
             before = self.results.copy() if result.detect_mode == detect_mode.result else None
             original = vars(result).copy()
             try:
-                if self.add(result):
+                added, match = self._try_add(result)
+                if added:
                     if len(self.results) == count + 1:
                         values = self._result_to_row(result)
                         with self.database.transaction():
@@ -640,12 +653,10 @@ class ResultDatabase:
                         self.revision += 1
                         self._invalidate_levels()
                     return "saved"
-                if result.detect_mode in (detect_mode.result, detect_mode.select):
-                    for row in self.results:
-                        if row == result:
-                            saved = self._persisted_rows.get(getattr(row, "id", None))
-                            if saved and dict(self._result_to_row(row), sequence=saved["sequence"]) == saved:
-                                return "duplicate"
+                if match is not None:
+                    saved = self._persisted_rows.get(getattr(match, "id", None))
+                    if saved and dict(self._result_to_row(match), sequence=saved["sequence"]) == saved:
+                        return "duplicate"
                 return "rejected"
             except Exception:
                 logger.exception("単件保存に失敗")
@@ -666,22 +677,28 @@ class ResultDatabase:
         Return:
             bool(True:登録された / False:登録済み等の理由で却下された)
         """
+        added, _ = self._try_add(result)
+        return added
+
+    def _try_add(self, result):
+        """Return the insertion decision and any matching row in one pass."""
         if result.detect_mode == detect_mode.play:
             self.results.append(result)
             logger.info(
                 f"result added! hash:{hash(result)}, len:{len(self.results)}, result:{result}"
             )
-            return True
+            return True, None
         else:
             if result.lamp is None or result.score is None:
                 logger.warning(f"result rejected (lamp or score missing): {result}")
-                return False
+                return False, None
             if self._is_unknown_option_result(result):
                 logger.warning(f"result rejected (unknown option): {result}")
-                return False
+                return False, None
+            match = next((row for row in self.results if row is result or row == result), None)
+            if match is not None:
+                return False, match
             if result.detect_mode == detect_mode.result:
-                if result in self.results:
-                    return False
                 unknown_index = self._find_unknown_option_result_index(result)
                 if unknown_index is not None:
                     battle = True if result.option and result.option.battle else False
@@ -700,33 +717,30 @@ class ResultDatabase:
                         f"result option resolved! hash:{hash(result)}, "
                         f"index:{unknown_index}, len:{len(self.results)}, result:{result}"
                     )
-                    return True
-            if result not in self.results:
-                battle = True if result.option and result.option.battle else False
-                if result.pre_lamp is None:
-                    result.pre_score, result.pre_bp, result.pre_lamp = self.get_best(
-                        title=result.title,
-                        style=result.play_style,
-                        difficulty=result.difficulty,
-                        battle=battle,
-                        playspeed=result.playspeed,
-                        allscratch=result.option.allscratch,
-                        regularspeed=result.option.regularspeed,
-                    )
-                if (
-                    result.detect_mode == detect_mode.select
-                    and result.pre_score is not None
-                ):
-                    if not result.is_updated():
-                        logger.info(f"select result skipped (no update): {result}")
-                        return False
-                self.results.append(result)
-                logger.info(
-                    f"result added! hash:{hash(result)}, len:{len(self.results)}, result:{result}"
+                    return True, None
+            battle = True if result.option and result.option.battle else False
+            if result.pre_lamp is None:
+                result.pre_score, result.pre_bp, result.pre_lamp = self.get_best(
+                    title=result.title,
+                    style=result.play_style,
+                    difficulty=result.difficulty,
+                    battle=battle,
+                    playspeed=result.playspeed,
+                    allscratch=result.option.allscratch,
+                    regularspeed=result.option.regularspeed,
                 )
-                return True
-            else:
-                return False
+            if (
+                result.detect_mode == detect_mode.select
+                and result.pre_score is not None
+            ):
+                if not result.is_updated():
+                    logger.info(f"select result skipped (no update): {result}")
+                    return False, None
+            self.results.append(result)
+            logger.info(
+                f"result added! hash:{hash(result)}, len:{len(self.results)}, result:{result}"
+            )
+            return True, None
 
     @staticmethod
     def _enum_value(value):
@@ -996,15 +1010,30 @@ class ResultDatabase:
         """現在のDBを閉じ、別アカウントのSQLiteへ切り替える。"""
         with self._database_lock:
             self.save()
-            self.database.close()
-            self.storage_path = Path(storage_path)
-            self.legacy_pickle_path = Path(legacy_pickle_path or "playlog.infdc")
-            self.database = SQLiteDatabase(self.storage_path)
-            self.results = []
-            self._persisted_rows = {}
+            # Load into isolated state so a bad target cannot close the active DB.
+            candidate = copy.copy(self)
+            candidate.storage_path = Path(storage_path)
+            candidate.legacy_pickle_path = Path(legacy_pickle_path or "playlog.infdc")
+            candidate.database = SQLiteDatabase(candidate.storage_path)
+            candidate.results = []
+            candidate._persisted_rows = {}
+            try:
+                candidate.load()
+            except Exception:
+                candidate.database.close()
+                raise
+            previous = self.database
+            self.storage_path = candidate.storage_path
+            self.legacy_pickle_path = candidate.legacy_pickle_path
+            self.database = candidate.database
+            self.results = candidate.results
+            self._persisted_rows = candidate._persisted_rows
+            self.revision += 1
+            self._invalidate_levels()
+            self._history_cache = self.current_history = None
             with self._result_image_cache_lock:
                 self._result_image_cache.clear()
-            self.load()
+            previous.close()
 
     def _result_matches_chart(
         self,

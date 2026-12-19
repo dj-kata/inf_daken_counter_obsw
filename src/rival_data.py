@@ -306,7 +306,7 @@ class RivalManager(QObject):
         self._worker.start()
 
     def _on_fetch_finished(self, results: List[RivalData]):
-        if self._shutting_down:
+        if self._shutting_down or (self.sender() is not None and self.sender() is not self._worker):
             return
         self.prev_rivals = self.rivals
         self.rivals = results
