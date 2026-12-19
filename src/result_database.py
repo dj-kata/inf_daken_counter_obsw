@@ -39,6 +39,20 @@ from io import BytesIO
 from PIL import Image
 
 
+def _same_storage(method):
+    """Discard mixed-account responses without holding the writer lock during aggregation."""
+    @functools.wraps(method)
+    def read(self, *args, **kwargs):
+        while True:
+            with self._database_lock:
+                storage = self.database
+            response = method(self, *args, **kwargs)
+            with self._database_lock:
+                if storage is self.database:
+                    return response
+    return read
+
+
 def _to_int_or_none(value):
     """文字列/数値のどちらで来てもintへ寄せる。変換不能ならNone。"""
     if value is None:
@@ -164,6 +178,7 @@ class ResultDatabase:
         self._persisted_rows = {}
         self._database_lock = threading.RLock()
         self.revision = 0
+        self._best_revision = 0
         self._level_cache = None
         self.current_history = None
         self._history_cache = None
@@ -523,6 +538,7 @@ class ResultDatabase:
                 self.database.update_result(row.id, changes)
             saved.update(changes)
             self.revision += 1
+        return bool(changes)
 
     def save_image_path(self, row, path):
         with self._database_lock:
@@ -547,15 +563,50 @@ class ResultDatabase:
                 return False
             previous = row.bpim2, getattr(row, "bpim2_arena_averages", None)
             updated = detail.value, detail.arena_averages
-            if previous == updated:
-                return False
             row.bpim2, row.bpim2_arena_averages = updated
             try:
-                self._save_fields(row, "bpim2", "bpim2_arena_averages_json")
+                return self._save_fields(row, "bpim2", "bpim2_arena_averages_json")
             except Exception:
                 row.bpim2, row.bpim2_arena_averages = previous
                 raise
-            return True
+
+    def commit_csv(self, deleted, changes, additions):
+        """Caller holds _database_lock. Publish only the CSV delta after commit."""
+        if not (deleted or changes or additions):
+            return
+        updates = {}
+        assigned = []
+        with self.database.transaction():
+            self.database.delete_results(set(deleted))
+            for row_id, row in changes.items():
+                fields = dict(registered_at=row.registered_at,
+                              official_play_count=row.official_play_count)
+                self.database.update_result(row_id, fields)
+                updates[row_id] = fields
+            sequence = self.database.next_sequence()
+            for row in additions:
+                values = self._result_to_row(row)
+                values["sequence"] = sequence
+                sequence += 1
+                assigned.append((row, self.database.insert_result(values), values))
+        for row_id in deleted:
+            del self._persisted_rows[row_id]
+        kept = []
+        for row in self.results:
+            row_id = getattr(row, "id", None)
+            if row_id in deleted:
+                continue
+            if row_id in updates:
+                vars(row).update(updates[row_id])
+                self._persisted_rows[row_id].update(updates[row_id])
+            kept.append(row)
+        for row, row_id, values in assigned:
+            row.id = row_id
+            self._persisted_rows[row_id] = values
+            kept.append(row)
+        self.results = kept
+        self.revision += 1
+        self._invalidate_levels()
 
     @perf.timed
     def persist_one(self, result):
@@ -567,7 +618,7 @@ class ResultDatabase:
             original = vars(result).copy()
             try:
                 if self.add(result):
-                    if len(self.results) == count + 1 and count == len(self._persisted_rows):
+                    if len(self.results) == count + 1:
                         values = self._result_to_row(result)
                         with self.database.transaction():
                             values["sequence"] = self.database.next_sequence()
@@ -576,11 +627,20 @@ class ResultDatabase:
                         self._persisted_rows[row_id] = values
                         self.revision += 1
                         if result.detect_mode != detect_mode.play:
-                            self._level_cache = None
+                            self._invalidate_levels()
                     else:
-                        self.save()
+                        index = next(i for i, row in enumerate(self.results) if row is result)
+                        row_id = before[index].id
+                        values = self._result_to_row(result)
+                        values["sequence"] = self._persisted_rows[row_id]["sequence"]
+                        with self.database.transaction():
+                            self.database.update_result(row_id, values)
+                        result.id = row_id
+                        self._persisted_rows[row_id] = values
+                        self.revision += 1
+                        self._invalidate_levels()
                     return "saved"
-                if result.detect_mode == detect_mode.result:
+                if result.detect_mode in (detect_mode.result, detect_mode.select):
                     for row in self.results:
                         if row == result:
                             saved = self._persisted_rows.get(getattr(row, "id", None))
@@ -823,7 +883,7 @@ class ResultDatabase:
 
     def _load_database_rows(self):
         self.revision += 1
-        self._level_cache = None
+        self._invalidate_levels()
         self._history_cache = self.current_history = None
         rows = self.database.get_all_results()
         self.results = [self._row_to_result(row) for row in rows]
@@ -838,7 +898,8 @@ class ResultDatabase:
     @perf.timed
     def _query_result_objects(self, **conditions):
         """SQLite検索結果をOneResultへ変換する。"""
-        rows = self.database.query_results(**conditions)
+        with self._database_lock:
+            rows = self.database.query_results(**conditions)
         perf.count("db.rows", len(rows))
         return [self._row_to_result(row) for row in rows]
 
@@ -890,6 +951,7 @@ class ResultDatabase:
         with self._database_lock:
             try:
                 with self.database.transaction():
+                    best_changed = False
                     assigned = []
                     current_ids = []
                     next_persisted = {}
@@ -905,10 +967,15 @@ class ResultDatabase:
                             values["sequence"] = next_sequence
                             row_id = self.database.insert_result(values)
                             assigned.append((result, row_id))
+                            best_changed |= result.detect_mode != detect_mode.play
                         else:
                             values["sequence"] = self._persisted_rows[row_id]["sequence"]
                             if self._persisted_rows[row_id] != values:
                                 self.database.update_result(row_id, values)
+                                old = self._persisted_rows[row_id]
+                                if old["detect_mode"] != detect_mode.play.value or result.detect_mode != detect_mode.play:
+                                    best_changed |= any(old[k] != v for k, v in values.items()
+                                                        if k not in ("image_path", "bpim2", "bpim2_arena_averages_json"))
                         current_ids.append(row_id)
                         next_persisted[row_id] = values
                     deleted_ids = set(self._persisted_rows) - set(current_ids)
@@ -916,7 +983,9 @@ class ResultDatabase:
                 for result, row_id in assigned:
                     result.id = row_id
                 if next_persisted != self._persisted_rows:
-                    self._level_cache = None
+                    if best_changed or any(self._persisted_rows[i]["detect_mode"] != detect_mode.play.value
+                                           for i in deleted_ids):
+                        self._invalidate_levels()
                     self.revision += 1
                 self._persisted_rows = next_persisted
             except Exception:
@@ -1085,6 +1154,10 @@ class ResultDatabase:
 
         return ret
 
+    def _sum_judge_notes(self, start, end):
+        with self._database_lock:
+            return self.database.sum_judge_notes(start, end)
+
     def get_monthly_notes(self, target: datetime.datetime = None):
         """その月のノーツ数を算出"""
         if target is None:
@@ -1094,7 +1167,7 @@ class ResultDatabase:
             end = datetime.datetime(target.year + 1, 1, 1)
         else:
             end = datetime.datetime(target.year, target.month + 1, 1)
-        return self.database.sum_judge_notes(start.timestamp(), end.timestamp())
+        return self._sum_judge_notes(start.timestamp(), end.timestamp())
 
     def get_recent_monthly_notes(
         self, target: datetime.datetime = None, months: int = 3
@@ -1120,7 +1193,7 @@ class ResultDatabase:
                 month_end = datetime.datetime(year + 1, 1, 1)
             else:
                 month_end = datetime.datetime(year, month + 1, 1)
-            totals[(year, month)] = self.database.sum_judge_notes(
+            totals[(year, month)] = self._sum_judge_notes(
                 month_start.timestamp(), month_end.timestamp()
             )
 
@@ -1139,7 +1212,7 @@ class ResultDatabase:
 
         start = datetime.datetime(target.year, 1, 1)
         end = datetime.datetime(target.year + 1, 1, 1)
-        return self.database.sum_judge_notes(start.timestamp(), end.timestamp())
+        return self._sum_judge_notes(start.timestamp(), end.timestamp())
 
     def get_all_best_results(self) -> Dict[tuple, OneBestData]:
         """全譜面のベストリザルトをOneBestDataとして集計（battle有効/無効を別々に集計）
@@ -1476,6 +1549,7 @@ class ResultDatabase:
         }
 
     @perf.timed
+    @_same_storage
     def get_today_stats_data(self, start_time: int, end_time: int | None = None) -> dict:
         """today_stats.html用の統計データを生成"""
         now = datetime.datetime.fromtimestamp(end_time) if end_time else datetime.datetime.now()
@@ -1566,10 +1640,27 @@ class ResultDatabase:
             "level_stats": self._level_stats(),
         }
 
+    def _invalidate_levels(self):
+        self._best_revision += 1
+        self._level_cache = None
+
+    def _level_key(self):
+        return self.database, getattr(self.song_database, "revision", 0), self._best_revision
+
     def _level_stats(self):
-        revision = getattr(self.song_database, "revision", 0)
-        if self._level_cache and self._level_cache[0] == revision:
-            return copy.deepcopy(self._level_cache[1])
+        while True:
+            with self._database_lock:
+                key = self._level_key()
+                cache = self._level_cache
+                if cache and cache[0] == key:
+                    return copy.deepcopy(cache[1])
+            stats = self._calculate_levels()
+            with self._database_lock:
+                if key == self._level_key():
+                    self._level_cache = (key, copy.deepcopy(stats))
+                    return stats
+
+    def _calculate_levels(self):
         # --- level_stats: 全レベルのランプ/スコアレート統計 ---
         bests = self.get_all_best_results()
         level_stats = {"sp": {}, "dp": {}}
@@ -1636,7 +1727,6 @@ class ResultDatabase:
                 else:
                     entry["scores"]["B_below"] += 1
 
-        self._level_cache = (revision, copy.deepcopy(level_stats))
         return level_stats
 
     @perf.timed
@@ -2718,6 +2808,7 @@ class ResultDatabase:
             "items": self._mobile_result_items(page),
         }
 
+    @_same_storage
     def get_mobile_receipt_data(
         self,
         period: str | None = None,

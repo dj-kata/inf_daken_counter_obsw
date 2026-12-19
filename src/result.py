@@ -511,7 +511,7 @@ class DetailedResult():
         """外部APIを使わず、従来のローカル定義だけでBPIを計算する。"""
         return self._get_local_bpi()
 
-    def get_bpi_detail(self) -> BpiDetail:
+    def get_bpi_detail(self, *, allow_fetch=True) -> BpiDetail:
         if self._bpi_detail is not None:
             return self._bpi_detail
 
@@ -524,6 +524,9 @@ class DetailedResult():
             )
             return self._bpi_detail
 
+        if not allow_fetch:
+            # Do not cache a temporary fallback over a future BPIM2 answer.
+            return BpiDetail(value=self._get_local_bpi(), source='local')
         bpim2 = self._get_bpim2_bpi_detail()
         if bpim2 and bpim2.value is not None:
             self.result.bpim2 = bpim2.value

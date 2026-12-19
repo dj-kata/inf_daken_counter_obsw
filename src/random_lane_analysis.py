@@ -330,6 +330,7 @@ class RandomLaneAnalysis:
             "1P": NoteDetector(DEFAULT_ROI_1P),
             "2P": NoteDetector(DEFAULT_ROI_2P),
         }
+        self._next_sample = None
         self.mode = None
         self.side = None
         self.chart_key = None
@@ -408,6 +409,8 @@ class RandomLaneAnalysis:
     def set_capture_supported(self, supported: bool, message=None):
         self.capture_supported = bool(supported)
         if self.enabled and not supported:
+            if self.mode is not None:
+                self._play_context = None
             self._reset_session()
             self._publish(
                 "unavailable",
@@ -517,15 +520,24 @@ class RandomLaneAnalysis:
             self._publish("unsupported", title=title, chart=difficulty, message=f"{arrange}は現在対象外です")
 
     @_synchronized
-    def process_frame(self, image):
+    def process_frame(self, image, generation=None, sequence=None):
+        if generation is not None and self.mode is not None:
+            if self._next_sample is not None and self._next_sample != (generation, sequence):
+                self._abort_capture("映像が途切れたためこのプレーの配置認識を中止しました")
+                return
+            self._next_sample = (generation, sequence + 1)
         try:
             self._process_frame(image)
         except Exception:
             # A gap invalidates both split chords and the recorded chart prefix.
-            self._reset_session(clear_result_layout=True)
-            self._play_context = None
-            self._publish("unavailable", message="解析エラーのためこのプレーの配置認識を中止しました")
+            self._abort_capture("解析エラーのためこのプレーの配置認識を中止しました")
             raise
+
+    def _abort_capture(self, message):
+        confirmed = self.mode == "observe" and self.analyzer and self.analyzer.layout
+        self._reset_session(clear_result_layout=not confirmed)
+        self._play_context = None
+        self._publish("unavailable", message=message)
 
     def _process_frame(self, image):
         if not self.enabled or self.mode not in ("prepare", "record", "analyze", "observe") or self.side is None:
@@ -636,8 +648,12 @@ class RandomLaneAnalysis:
     def end_play(self):
         if not self.enabled:
             return
-        self._finish_chart_recording()
-        self._reset_session()
+        try:
+            self._finish_chart_recording()
+        except Exception:
+            logger.warning("正規譜面の保存に失敗", exc_info=True)
+        finally:
+            self._reset_session()
         if self.capture_supported:
             self._publish("waiting", message="プレー終了。次のSPプレーを待っています")
 
@@ -759,6 +775,7 @@ class RandomLaneAnalysis:
         self.result_layout = analyzer.layout or partial_layout
 
     def _reset_session(self, *, clear_result_layout=False):
+        self._next_sample = None
         self.mode = None
         self.side = None
         self._observation_frame = 0
@@ -769,6 +786,7 @@ class RandomLaneAnalysis:
         self.analyzer = None
         self.record_mirror = False
         if clear_result_layout:
+            self._play_context = None
             self.result_layout = None
 
     def _ensure_database(self):

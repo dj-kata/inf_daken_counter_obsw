@@ -3,6 +3,7 @@ import ast
 import datetime
 import unittest
 import traceback
+import time
 from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import Mock
@@ -51,7 +52,7 @@ class RecognitionTests(unittest.TestCase):
 
     def test_selection_rechecks_changed_bp_and_skips_incomplete_keys(self):
         process = window_method("process_select_mode")
-        window = Mock(_last_import=None, _select_overlay_data={})
+        window = Mock(_last_import=None, _select_retry=None, _select_overlay_data={})
         window.config.enable_random_lane_analysis = False
         db = window.result_database
         db.revision = 1

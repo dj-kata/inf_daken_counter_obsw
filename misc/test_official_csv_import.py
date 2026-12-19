@@ -6,6 +6,7 @@ import datetime
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from src.classes import clear_lamp, detect_mode, difficulty, play_style
 from src.config import Config
@@ -19,6 +20,7 @@ from src.official_csv_import import (
 )
 from src.result import OneResult, PlayOption
 from src.result_database import ResultDatabase
+from src.songinfo import SongDatabase
 
 
 def make_result(score=1000, bp=20, lamp=clear_lamp.clear):
@@ -264,20 +266,21 @@ class OfficialCsvCorrectionTests(unittest.TestCase):
         self.assertEqual(plan.unknown_charts, [])
         self.assertEqual(plan.results[0].title, "Ubertreffen")
 
+    def _database(self, *rows):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        with patch.object(SongDatabase, "load"), patch.object(SongDatabase, "save"):
+            db = ResultDatabase(storage_path=root / "db.sqlite", legacy_pickle_path=root / "absent")
+        self.addCleanup(db.database.close)
+        self.addCleanup(db.shutdown_servers)
+        db.results.extend(rows)
+        db.save()
+        db.commit_csv = Mock(wraps=db.commit_csv)
+        return db
+
     def test_apply_skips_an_exact_existing_best(self):
-        class FakeDatabase:
-            def __init__(self):
-                self.results = [make_result()]
-                self.saved = False
-
-            def add(self, result):
-                self.results.append(result)
-                return True
-
-            def save(self):
-                self.saved = True
-
-        db = FakeDatabase()
+        db = self._database(make_result())
         importer = OfficialCsvImporter(db)
         result = make_result()
         result.detect_mode = detect_mode.select
@@ -291,27 +294,17 @@ class OfficialCsvCorrectionTests(unittest.TestCase):
         self.assertEqual(imported.imported, 0)
         self.assertEqual(imported.skipped, 1)
         self.assertEqual(len(db.results), 1)
-        self.assertTrue(db.saved)
+        db.load()
+        self.assertEqual(len(db.results), 1)
+        db.commit_csv.assert_called_once()
         self.assertEqual(progress, [(1, 1)])
 
     def test_apply_fills_missing_registration_time_on_same_select_best(self):
-        class FakeDatabase:
-            def __init__(self, existing):
-                self.results = [existing]
-                self.saved = False
-
-            def add(self, result):
-                self.results.append(result)
-                return True
-
-            def save(self):
-                self.saved = True
-
         existing = make_result()
         existing.detect_mode = detect_mode.select
         existing.timestamp = 0
         existing.registered_at = None
-        db = FakeDatabase(existing)
+        db = self._database(existing)
         importer = OfficialCsvImporter(db)
         imported_result = make_result()
         imported_result.detect_mode = detect_mode.select
@@ -323,26 +316,17 @@ class OfficialCsvCorrectionTests(unittest.TestCase):
         self.assertEqual(imported.imported, 1)
         self.assertEqual(imported.skipped, 0)
         self.assertEqual(len(db.results), 1)
+        db.load()
+        self.assertEqual(len(db.results), 1)
         self.assertEqual(db.results[0].registered_at, 1234567890)
-        self.assertTrue(db.saved)
+        db.commit_csv.assert_called_once()
 
     def test_apply_skips_same_select_best_with_registration_time(self):
-        class FakeDatabase:
-            def __init__(self, existing):
-                self.results = [existing]
-
-            def add(self, result):
-                self.results.append(result)
-                return True
-
-            def save(self):
-                pass
-
         existing = make_result()
         existing.detect_mode = detect_mode.select
         existing.timestamp = 0
         existing.registered_at = 1234567890
-        db = FakeDatabase(existing)
+        db = self._database(existing)
         imported_result = make_result()
         imported_result.detect_mode = detect_mode.select
         imported_result.timestamp = 0
@@ -355,21 +339,12 @@ class OfficialCsvCorrectionTests(unittest.TestCase):
         self.assertEqual(imported.imported, 0)
         self.assertEqual(imported.skipped, 1)
         self.assertEqual(len(db.results), 1)
+        db.load()
+        self.assertEqual(len(db.results), 1)
         self.assertEqual(db.results[0].registered_at, 1234567890)
 
     def test_reimport_does_not_add_the_same_best_twice(self):
-        class FakeDatabase:
-            def __init__(self):
-                self.results = []
-
-            def add(self, result):
-                self.results.append(result)
-                return True
-
-            def save(self):
-                pass
-
-        db = FakeDatabase()
+        db = self._database()
         importer = OfficialCsvImporter(db)
         result = make_result()
         result.detect_mode = detect_mode.select
@@ -382,19 +357,10 @@ class OfficialCsvCorrectionTests(unittest.TestCase):
         self.assertEqual(second.imported, 0)
         self.assertEqual(second.skipped, 1)
         self.assertEqual(len(db.results), 1)
+        db.load()
+        self.assertEqual(len(db.results), 1)
 
     def test_same_best_updates_play_count_without_adding_result(self):
-        class FakeDatabase:
-            def __init__(self, existing):
-                self.results = [existing]
-
-            def add(self, result):
-                self.results.append(result)
-                return True
-
-            def save(self):
-                pass
-
         existing = make_result()
         existing.official_play_count = 12
         existing.registered_at = 1234567890
@@ -403,7 +369,7 @@ class OfficialCsvCorrectionTests(unittest.TestCase):
         imported_result.timestamp = 0
         imported_result.official_play_count = 37
         imported_result.registered_at = 1234567990
-        db = FakeDatabase(existing)
+        db = self._database(existing)
         importer = OfficialCsvImporter(db)
 
         first = importer.apply(OfficialCsvImportPlan(results=[imported_result]))
@@ -412,6 +378,8 @@ class OfficialCsvCorrectionTests(unittest.TestCase):
         self.assertEqual(first.imported, 1)
         self.assertEqual(first.skipped, 0)
         self.assertEqual(second.skipped, 1)
+        self.assertEqual(len(db.results), 1)
+        db.load()
         self.assertEqual(len(db.results), 1)
         self.assertEqual(db.results[0].official_play_count, 37)
         self.assertEqual(db.results[0].registered_at, 1234567990)

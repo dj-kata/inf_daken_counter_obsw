@@ -83,6 +83,19 @@ class SplitChordRecoveryTests(unittest.TestCase):
         result = self.analysis.get_result_lane_layout()
         self.assertTrue(not result or not result.isdecimal(), result)
 
+    def test_split_cannot_cross_receiver_generation_or_missing_sample(self):
+        for generation, sequence in ((2, 11), (1, 12)):
+            self.start(option="R-RANDOM")
+            self.prefix()
+            self.analysis.process_frame(frame(on=(1,), weak=(2,)), 1, 10)
+            self.assertTrue(self.analysis.analyzer.waiting_for_split_frame)
+            self.analysis.process_frame(frame(on=(1, 2)), generation, sequence)
+            self.event(7)
+            self.event(1)
+            self.assert_no_full_layout()
+            self.assertIsNone(self.analysis._play_context)
+            self.assertIsNone(self.analysis.mode)
+
     def test_repair_uses_exact_suffix_before_publishing_known_layout(self):
         self.start(option="R-RANDOM")
         self.prefix()

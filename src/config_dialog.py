@@ -73,15 +73,12 @@ class ImageImportWorker(QThread):
                     r = self.screen_reader.read_result_screen()
                     if r:
                         # logger.info(f'[RESULT] {r}')
-                        registered_count += 1
                         r.result.timestamp = os.path.getmtime(png_file)
+                        if self.result_database.persist_one(r.result) == "saved":
+                            registered_count += 1
             
             # 完了通知
             self.finished.emit(registered_count, total_count)
-            
-            self.result_database.save()
-            self.result_database.results.sort()
-                
         except Exception as e:
             self.error.emit(str(e))
 
@@ -112,15 +109,10 @@ class PklImportWorker(QThread):
                     break
                 # 進捗通知
                 self.progress.emit(i + 1, total_count)
-                if self.result_database.add(result):
+                if self.result_database.persist_one(result) == "saved":
                     registered_count += 1
-            self.result_database.save()
             # 完了通知
             self.finished.emit(registered_count, total_count)
-            
-            if registered_count > 0:
-                self.result_database.save()
-                
         except Exception as e:
             self.error.emit(str(e))
 

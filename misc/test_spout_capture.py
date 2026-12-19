@@ -26,6 +26,33 @@ class SpoutRecoveryTests(unittest.TestCase):
         self.assertEqual(self.receiver.waitFrameSync.call_count, 6)
         self.assertEqual(self.gl.glGetTexImage.call_count, 2)
 
+    def test_resize_and_reconnect_change_generation(self):
+        samples = []
+
+        def received(frame, generation, sequence):
+            samples.append((generation, sequence))
+            if len(samples) == 1:
+                self.receiver.getSenderWidth.return_value = 2
+            elif len(samples) == 2:
+                self.receiver.isConnected.side_effect = [False, True, True]
+            else:
+                self.capture._stop_event.set()
+
+        self.capture.set_frame_callback(received, with_metadata=True)
+        self.capture._receive()
+        self.assertEqual(samples, [(1, 1), (2, 2), (3, 3)])
+
+    def test_stop_timeout_preserves_worker_and_surface(self):
+        worker = self.capture._thread = Mock()
+        worker.is_alive.return_value = True
+        self.assertFalse(self.capture.stop(timeout=0))
+        self.assertFalse(self.capture.start("new"))
+        self.assertIs(self.capture._thread, worker)
+        self.assertIsNotNone(self.capture._surface)
+        worker.is_alive.return_value = False
+        self.assertTrue(self.capture.stop())
+        self.assertIsNone(self.capture._surface)
+
     def test_callback_error_keeps_receiver_and_latest_frame(self):
         frames = []
 
