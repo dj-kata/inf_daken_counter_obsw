@@ -78,6 +78,7 @@ class MainWindowUI(QMainWindow):
         self.last_song_label = None
         self.mobile_score_url_label = None
         self._mobile_score_discovery = MobileScoreDiscovery()
+        self._mobile_score_refresh_failed = False
         self.account_label = None
         self.account_menu = None
         self.save_image_button = None
@@ -403,7 +404,6 @@ class MainWindowUI(QMainWindow):
     def update_display(self):
         """表示更新"""
         try:
-            self._refresh_mobile_score_url()
             # ゲーム画面取得状態
             full_status_msg, is_connected = self.obs_manager.get_status()
             status_msg = self.obs_manager.compact_status_message(full_status_msg)
@@ -446,16 +446,27 @@ class MainWindowUI(QMainWindow):
             import traceback
             logger.debug(traceback.format_exc())
 
+        self._refresh_mobile_score_url()
+
     def _refresh_mobile_score_url(self):
         label = self.mobile_score_url_label
-        if label is not None:
+        if label is None:
+            return
+        try:
             text = self._mobile_score_url_text()
-            if label.text() != text:
-                label.setText(text)
+        except Exception:
+            text = self.ui.main.mobile_score_url_unavailable
+            if not self._mobile_score_refresh_failed:
+                logger.debug("スマホ閲覧URLを更新できませんでした", exc_info=True)
+                self._mobile_score_refresh_failed = True
+        else:
+            self._mobile_score_refresh_failed = False
+        if label.text() != text:
+            label.setText(text)
 
     def _mobile_score_url_text(self) -> str:
         enabled = bool(getattr(self.config, "mobile_score_server_enabled", False))
-        port = getattr(self.config, "mobile_score_server_port", 8787)
+        port = getattr(self.config, "mobile_score_server_port", None)
         interface_name = getattr(self.config, "mobile_score_server_interface", "")
         url = self._mobile_score_discovery.poll(enabled, port, interface_name)
         if not enabled:

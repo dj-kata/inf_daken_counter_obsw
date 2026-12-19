@@ -11,10 +11,21 @@ from stream_helper_core.network_info import (
     get_local_ipv4_interfaces,
 )
 
+DEFAULT_MOBILE_SCORE_PORT = 8787
+
+
 __all__ = [
     "NetworkInterface", "get_local_ipv4_addresses", "get_local_ipv4_interfaces",
     "get_mobile_score_url", "get_mobile_score_urls",
 ]
+
+
+def normalize_mobile_score_port(value: object) -> int:
+    """Use the same configured port for the HTTP listener and displayed URL."""
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_MOBILE_SCORE_PORT
 
 
 def get_mobile_score_url(port: int, interface_name: str = "") -> str | None:
@@ -69,11 +80,11 @@ class MobileScoreDiscovery:
         self._job = None
         self._closed = False
 
-    def poll(self, enabled: bool, port: int, interface_name: str) -> str | None:
+    def poll(self, enabled: bool, port: int | str | None, interface_name: str) -> str | None:
         if self._closed:
             return None
 
-        settings = (port, interface_name) if enabled else None
+        settings = (normalize_mobile_score_port(port), interface_name) if enabled else None
         if settings != self._settings:
             self._settings = settings
             self._generation += 1
@@ -90,7 +101,7 @@ class MobileScoreDiscovery:
                     except Empty:
                         self._interfaces = ()
 
-        if not enabled:
+        if settings is None:
             return None
 
         now = self._clock()
@@ -109,7 +120,7 @@ class MobileScoreDiscovery:
             else:
                 self._job = (self._generation, worker, output)
 
-        return _mobile_score_url(self._interfaces, port, interface_name)
+        return _mobile_score_url(self._interfaces, *settings)
 
     def close(self) -> None:
         # An OS lookup already in progress may finish, but has no UI callback
