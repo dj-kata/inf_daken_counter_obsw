@@ -79,7 +79,7 @@ from src.otoge_input_viewer_client import OtogeInputViewerClient
 from src.single_instance import SingleInstanceLock
 from src.theme import apply_application_theme, semantic_text_color
 
-from src.infnotebook_resources import RESOURCE_FILES, download_latestresource
+from src.infnotebook_resources import update_and_reload
 
 try:
     with open('version.txt', 'r') as f:
@@ -339,7 +339,7 @@ class MainWindow(MainWindowUI):
     manual_music_select_import_requested = Signal()
     bpim2_fetch_finished = Signal(object, object, object)
     
-    def __init__(self, config=None, updater=None):
+    def __init__(self, config=None, updater=None, resource_stop=None):
         # 設定とデータベースの初期化
         self.config = config or Config()
         self.updater = updater or create_updater(
@@ -383,6 +383,7 @@ class MainWindow(MainWindowUI):
         self._active_imports = set()
         self._switching_account = False
         self._closing = False
+        self._resource_stop = resource_stop if resource_stop is not None else threading.Event()
         self._shutdown_complete = False
         self._waiting_for_capture = False
         self._shutdown_pending = {}
@@ -2027,6 +2028,7 @@ class MainWindow(MainWindowUI):
         self.rival_manager.shutdown()
         self._bpim2_retries.clear()
         self._bpim2_requests.clear()
+        self._resource_stop.set()
         event.ignore()
         self.setEnabled(False)
         self.statusBar().showMessage("終了処理中...")
@@ -2292,28 +2294,24 @@ class MainWindow(MainWindowUI):
             "bpi_sp.txt, bpi_dp.txtを出力しました。ファイルを開いてコピー&ペーストしてください。"
         )
 
-def check_resource():
-    storage_acc = StorageAccessor()
-    logger.debug('check_resource start')
-    for filename, load_func in RESOURCE_FILES:
-        if download_latestresource(storage_acc, filename) and load_func:
-            logger.debug(f"check ok, {filename}")
-            load_func()
-    logger.debug('end')
+
+def check_resource(resource_stop):
+    update_and_reload(StorageAccessor(), resource_stop)
+
 
 def main(config=None, updater=None):
     """メイン関数"""
-    import threading
-    threading.Thread(target=check_resource, daemon=True).start()
-    # check_resource()
+    resource_stop = threading.Event()
+    threading.Thread(target=check_resource, args=(resource_stop,), daemon=True).start()
 
     # WebEngine is loaded lazily when a log overlay is first displayed.
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv)
+    app.aboutToQuit.connect(resource_stop.set)
     app.setStyle("Fusion")  # モダンなスタイルを適用
     apply_application_theme(app, config.theme if config is not None else 'system')
     
-    window = MainWindow(config=config, updater=updater)
+    window = MainWindow(config=config, updater=updater, resource_stop=resource_stop)
     window.setWindowIcon(QIcon('src/icon.ico'))
     window.show()
     
