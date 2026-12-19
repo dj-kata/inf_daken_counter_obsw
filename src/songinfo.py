@@ -4,8 +4,11 @@ from .logger import get_logger
 logger = get_logger(__name__)
 import bz2, pickle
 import os
+import ssl
 import tempfile
+import urllib.error
 import urllib.request
+import certifi
 from typing import List, Dict
 import traceback
 from pathlib import Path
@@ -221,13 +224,25 @@ class SongDatabase:
         return ret
 
 
+def _open_songinfo(url: str):
+    """既定の証明書で検証できない場合だけ、同梱のCA証明書で再試行する。"""
+    try:
+        return urllib.request.urlopen(url, timeout=20)
+    except urllib.error.URLError as exc:
+        if not isinstance(exc.reason, ssl.SSLCertVerificationError):
+            raise
+        logger.warning("曲情報DBの証明書検証に失敗。certifiで再試行します: %s", exc.reason)
+        context = ssl.create_default_context(cafile=certifi.where())
+        return urllib.request.urlopen(url, timeout=20, context=context)
+
+
 def download_latest_songinfo(url: str = songinfo_download_url, dst: Path = dbfile) -> int:
     """最新のsonginfo.infdcをダウンロードし、検証できた場合だけ差し替える"""
     dst = Path(dst)
     tmp = dst.with_name(f"{dst.name}.download")
 
     try:
-        with urllib.request.urlopen(url, timeout=20) as response:
+        with _open_songinfo(url) as response:
             with open(tmp, "wb") as f:
                 while True:
                     chunk = response.read(1024 * 1024)
