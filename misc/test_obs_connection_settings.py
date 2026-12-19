@@ -41,9 +41,23 @@ class OBSConnectionSettingsTests(unittest.TestCase):
         self.config.websocket_password = 'saved password'
         self.config.obs_control_settings = [{'action': 'switch_scene', 'scene': 'Game'}]
         self.manager = self.module.OBSWebSocketManager()
-        self.manager.spout_capture = Mock()
+        self.manager.spout_capture = Mock(stopping=False)
         self.manager.config = self.config
         self.manager.ui = load_ui_text(self.config)
+
+    def test_settings_wait_for_old_receiver_before_direct_capture(self):
+        self.config.capture_method = "direct_window"
+        self.manager.spout_capture.stop.return_value = False
+        self.manager.spout_capture.stopping = True
+        with patch.object(self.manager, "_direct_capture_class") as create:
+            self.assertFalse(self.manager.set_config(self.config))
+            self.assertFalse(self.manager.is_capture_ready())
+            create.assert_not_called()
+        self.manager.spout_capture.stop.assert_called_once_with(timeout=0)
+
+    def test_disconnect_waits_for_spout(self):
+        self.manager.spout_capture.stop.side_effect = [False, False, True]
+        self.assertEqual([self.manager.disconnect() for _ in range(3)], [False, False, True])
 
     def test_disabled_integration_blocks_all_capture_methods(self):
         for method in ('direct_window', 'direct_window_legacy', 'spout', 'obs_websocket'):

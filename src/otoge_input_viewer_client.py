@@ -54,10 +54,11 @@ class OtogeInputViewerClient:
         )
         self._thread.start()
 
-    def stop(self):
+    def stop(self, timeout=2.0):
         self._stop_event.set()
         if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=2.0)
+            self._thread.join(timeout=timeout)
+        return self._thread is None or not self._thread.is_alive()
 
     def start_play(self, now=None):
         with self._lock:

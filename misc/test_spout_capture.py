@@ -9,6 +9,65 @@ from src.spout_capture import FRAME_TIMEOUT, RETRY_INTERVAL, SpoutCapture
 
 
 class SpoutRecoveryTests(unittest.TestCase):
+    def test_read_limit_preserves_single_frame_pulse_and_waits(self):
+        self.capture.read_interval = 1 / 20
+        self.receiver.isFrameNew.side_effect = lambda: self.now <= 0.01
+        self.receiver.waitFrameSync.side_effect = lambda *args: self.advance(0.01)
+        times = []
+
+        def received(frame):
+            times.append(self.now)
+            if len(times) == 2:
+                self.capture._stop_event.set()
+
+        self.capture.set_frame_callback(received)
+        self.capture._receive()
+        self.assertAlmostEqual(times[1], 0.05)
+        self.assertEqual(self.receiver.waitFrameSync.call_count, 6)
+        self.assertEqual(self.gl.glGetTexImage.call_count, 2)
+
+    def test_resize_and_reconnect_change_generation(self):
+        samples = []
+
+        def received(frame, generation, sequence):
+            samples.append((generation, sequence))
+            if len(samples) == 1:
+                self.receiver.getSenderWidth.return_value = 2
+            elif len(samples) == 2:
+                self.receiver.isConnected.side_effect = [False, True, True]
+            else:
+                self.capture._stop_event.set()
+
+        self.capture.set_frame_callback(received, with_metadata=True)
+        self.capture._receive()
+        self.assertEqual(samples, [(1, 1), (2, 2), (3, 3)])
+
+    def test_stop_timeout_preserves_worker_and_surface(self):
+        worker = self.capture._thread = Mock()
+        worker.is_alive.return_value = True
+        self.assertFalse(self.capture.stop(timeout=0))
+        self.assertFalse(self.capture.start("new"))
+        self.assertIs(self.capture._thread, worker)
+        self.assertIsNotNone(self.capture._surface)
+        worker.is_alive.return_value = False
+        self.assertTrue(self.capture.stop())
+        self.assertIsNone(self.capture._surface)
+
+    def test_callback_error_keeps_receiver_and_latest_frame(self):
+        frames = []
+
+        def received(frame):
+            frames.append(frame)
+            if len(frames) == 1:
+                raise ValueError("analysis failed")
+            self.capture._stop_event.set()
+
+        self.capture.set_frame_callback(received)
+        self.capture._receive()
+        self.assertIs(self.capture.get_latest_frame(), frames[1])
+        self.assertEqual(self.spout.SpoutReceiver.call_count, 1)
+        self.assertEqual(self.capture.latest_sample()[2], 2)
+
     def setUp(self):
         self.capture = SpoutCapture()
         self.capture._sender_name = 'test-sender'

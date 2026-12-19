@@ -24,7 +24,7 @@
         pageHost || '127.0.0.1';
       const port = parseInt(params.get('websocket_port') ||
         css.getPropertyValue('--websocket-port'), 10) || 8767;
-      const ws = new WebSocket(`ws://${host}:${port}`);
+      const ws = new WebSocket(`ws://${host}:${port}/?topics=rival_images`);
       ws.onopen = () => { reportedError = false; };
       ws.onerror = () => {
         if (!reportedError) console.error('ライバル画像のWebSocketに接続できません。再接続します。');

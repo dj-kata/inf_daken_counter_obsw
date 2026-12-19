@@ -5,11 +5,12 @@ import io
 import os
 import pickle
 import re
-import requests
+from threading import Event
 import traceback
 from typing import Dict, List, Tuple, Optional
 
-from PySide6.QtCore import QObject, QThread, Signal
+from PySide6.QtCore import QObject, QThread, Signal, QEventLoop, QUrl, Qt, Slot
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
 from src.classes import clear_lamp
 from src.funcs import convert_lamp
@@ -61,48 +62,66 @@ class RivalData:
 class RivalFetchWorker(QThread):
     """バックグラウンドでライバルCSVを取得するワーカー"""
 
-    finished = Signal(list)
+    cancel_requested = Signal()
 
     def __init__(self, rival_configs: List[Dict[str, str]]):
         super().__init__()
         self.rival_configs = rival_configs
-        self._is_cancelled = False
-
-    def cancel(self):
-        self.request_cancel()
-        self.wait()
+        self.cancelled = Event()
+        self.results = []
 
     def request_cancel(self):
-        """待機せずに取得処理へキャンセルを通知する。"""
-        self._is_cancelled = True
+        if not self.cancelled.is_set():
+            self.cancelled.set()
+            self.cancel_requested.emit()
+
+    def _download(self, network, url):
+        # reply とイベントループはどちらも取得スレッドで生成・操作する。
+        loop = QEventLoop()
+        self.cancel_requested.connect(loop.quit, Qt.QueuedConnection)
+        request = QNetworkRequest(QUrl(self._convert_to_direct_url(url)))
+        request.setTransferTimeout(15000)
+        if self.cancelled.is_set():
+            return None
+        reply = network.get(request)
+        try:
+            reply.finished.connect(loop.quit)
+            if not self.cancelled.is_set() and not reply.isFinished():
+                loop.exec()
+            if self.cancelled.is_set():
+                reply.abort()
+                return None
+            if reply.error() != QNetworkReply.NoError:
+                raise RuntimeError(reply.errorString())
+            data = bytes(reply.readAll())
+            content_type = str(reply.header(QNetworkRequest.ContentTypeHeader))
+            charset = re.search(r'charset="?([\w.-]+)', content_type, re.I)
+            if charset and charset[1].lower() not in ('utf-8', 'utf8'):
+                return data.decode(charset[1], errors='replace')
+            try:
+                return data.decode('utf-8-sig')
+            except UnicodeDecodeError:
+                return data.decode('cp932', errors='replace')
+        finally:
+            reply.deleteLater()
 
     def run(self):
-        logger.debug(f"hoge")
-        try:
-            results = []
-            for config in self.rival_configs:
-                logger.debug(f"config={config}")
-                if self._is_cancelled:
-                    break
-                rival = RivalData(config["name"])
-                logger.debug(f"rival={rival}")
-                try:
-                    url = self._convert_to_direct_url(config["url"])
-                    response = requests.get(url, timeout=15)
-                    response.raise_for_status()
-                    style = config.get("style", "SP").upper()
-                    self._parse_csv(response.text, rival, style)
-                    logger.info(f"ライバル '{rival.name}' のCSVを取得しました ({len(rival.scores)}件)")
-                except Exception as e:
-                    rival.error = str(e)
-                    logger.warning(f"ライバル '{config['name']}' のCSV取得に失敗: {e}")
-                results.append(rival)
-                logger.debug(f"rival added")
-            self.finished.emit(results)
-        except Exception as e:
-            logger.error(traceback.format_exc())
-        finally:
-            self.finished.disconnect()
+        network = QNetworkAccessManager()
+        for config in self.rival_configs:
+            if self.cancelled.is_set():
+                return
+            rival = RivalData(config["name"])
+            try:
+                text = self._download(network, config["url"])
+                if self.cancelled.is_set():
+                    return
+                self._parse_csv(text, rival, config.get("style", "SP").upper())
+            except Exception as e:
+                if self.cancelled.is_set():
+                    return
+                rival.error = str(e)
+                logger.warning(f"ライバル '{rival.name}' のCSV取得に失敗: {e}")
+            self.results.append(rival)
 
     @staticmethod
     def _convert_to_direct_url(url: str) -> str:
@@ -117,8 +136,7 @@ class RivalFetchWorker(QThread):
             return f"https://drive.google.com/uc?export=download&id={url}"
         return url
 
-    @staticmethod
-    def _parse_csv(csv_text: str, rival: RivalData, style: str = "SP"):
+    def _parse_csv(self, csv_text: str, rival: RivalData, style: str = "SP"):
         """CSVフォーマットを自動判別してパースしRivalDataに格納
 
         対応フォーマット:
@@ -132,11 +150,13 @@ class RivalFetchWorker(QThread):
 
         # BPI (e-amusement) CSV形式の判定
         if header[0].strip() == 'バージョン':
-            RivalFetchWorker._parse_bpi_csv(reader, rival, style)
+            self._parse_bpi_csv(reader, rival, style)
             return
 
         # inf_score.csv形式
         for row in reader:
+            if self.cancelled.is_set():
+                return
             if len(row) < 7:
                 continue
             try:
@@ -158,8 +178,7 @@ class RivalFetchWorker(QThread):
             except (ValueError, IndexError):
                 continue
 
-    @staticmethod
-    def _parse_bpi_csv(reader: csv.reader, rival: RivalData, style: str):
+    def _parse_bpi_csv(self, reader: csv.reader, rival: RivalData, style: str):
         """BPI (e-amusement) CSV形式をパースしてRivalDataに格納
 
         各行に1曲分のデータがあり、難易度ごとにBEGINNER〜LEGGENDARIAの
@@ -167,6 +186,8 @@ class RivalFetchWorker(QThread):
         styleはCSV外から指定する (デフォルト "SP")。
         """
         for row in reader:
+            if self.cancelled.is_set():
+                return
             if len(row) < 40:
                 continue
             try:
@@ -210,6 +231,7 @@ class RivalManager(QObject):
         self.prev_rivals: List[RivalData] = []
         self._worker: Optional[RivalFetchWorker] = None
         self._shutting_down = False
+        self._pending_fetch = None
 
     def load_cache(self):
         """SQLiteからライバルデータを読み込み、初回だけpickleを移行する。"""
@@ -263,17 +285,17 @@ class RivalManager(QObject):
 
     def prepare_switch(self):
         """DB切替前に実行中の取得を止める。"""
-        if self._worker and self._worker.isRunning():
-            self._worker.cancel()
-            self._worker.wait(2000)
+        self._pending_fetch = None
+        if self._worker:
+            self._worker.request_cancel()
 
     def shutdown(self) -> bool:
         """取得ワーカーへ終了を通知し、停止済みならTrueを返す。"""
         self._shutting_down = True
+        self.prepare_switch()
         worker = self._worker
         if worker is None:
             return True
-        worker.request_cancel()
         if worker.isRunning():
             return False
         worker.deleteLater()
@@ -282,6 +304,8 @@ class RivalManager(QObject):
 
     def switch_database(self, database, legacy_cache_path=None):
         """別アカウントのSQLiteへ切り替える。"""
+        self.prepare_switch()
+        self._shutting_down = False
         self.database = database
         self.legacy_cache_path = legacy_cache_path or self.CACHE_PATH
         self.rivals = []
@@ -290,26 +314,39 @@ class RivalManager(QObject):
 
     def start_fetch(self, rival_configs: List[Dict[str, str]]):
         """全ライバルのCSVをバックグラウンドで取得開始"""
-        self._shutting_down = False
+        if self._shutting_down:
+            return
+        self.prepare_switch()
         if not rival_configs:
             self.rivals = []
             self._save_cache()
             self.rivals_loaded.emit()
             return
-
-        if self._worker and self._worker.isRunning():
-            self._worker.cancel()
-            self._worker.wait(2000)
+        if self._worker:
+            # 終了通知まで旧ワーカーを保持し、最新の設定だけを予約する。
+            self._pending_fetch = rival_configs
+            return
 
         self._worker = RivalFetchWorker(rival_configs)
-        self._worker.finished.connect(self._on_fetch_finished)
+        self._worker.finished.connect(self._on_fetch_finished, Qt.QueuedConnection)
         self._worker.start()
 
-    def _on_fetch_finished(self, results: List[RivalData]):
+    @Slot()
+    def _on_fetch_finished(self):
+        worker = self.sender()
+        if worker is None or worker is not self._worker:
+            return
+        self._worker = None
+        worker.deleteLater()
         if self._shutting_down:
             return
+        if self._pending_fetch:
+            self.start_fetch(self._pending_fetch)
+            return
+        if worker.cancelled.is_set() or len(worker.results) != len(worker.rival_configs):
+            return
         self.prev_rivals = self.rivals
-        self.rivals = results
+        self.rivals = worker.results
         self._save_cache()
         self.rivals_loaded.emit()
 

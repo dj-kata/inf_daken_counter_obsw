@@ -1,0 +1,364 @@
+"""基準版で失敗する回帰テスト。実装変更後は同じ外部の期待値を残す。"""
+import copy
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from types import MethodType
+from unittest.mock import Mock, patch
+
+import misc.test_database_queries as helpers
+from misc import test_recognition_loop as gui
+from src.classes import Judge, clear_lamp, detect_mode
+from src.official_csv_import import OfficialCsvImportPlan, OfficialCsvImporter
+from src.result import BpiDetail, DetailedResult
+from src.result_database import ResultDatabase
+from src.songinfo import OneSongInfo, SongDatabase
+
+
+class ReviewProbes(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for name in ("load", "save"):
+            guard = patch.object(SongDatabase, name)
+            guard.start()
+            self.addCleanup(guard.stop)
+        self.db = ResultDatabase(storage_path=Path(folder.name) / "db.sqlite",
+                                 legacy_pickle_path=Path(folder.name) / "absent")
+        self.addCleanup(self.db.shutdown_servers)
+
+    def row(self, title):
+        return helpers.DatabaseQueryTests()._score(title, 1500, 10, 1700000000)
+
+    def test_bpim2_survives_image_path_update(self):
+        db = self.db
+        row = self.row("Test")
+        db.persist_one(row)
+        snapshot = copy.deepcopy(row)
+        answer = BpiDetail(value=12.34, source="bpim2", arena_averages=[])
+        with patch("src.result._fetch_bpim2_bpi", return_value=answer):
+            _ = DetailedResult(None, row, level=12).bpi_detail
+        db.save_image_path(row, "x.png")
+        db.update_bpim2(db.database, snapshot, answer)
+        db.load()
+        self.assertEqual(db.results[0].bpim2, 12.34)
+
+    def test_csv_rollback_keeps_independent_play(self):
+        db = self.db
+        rows = [self.row("CSV1"), self.row("CSV2")]
+        for row in rows:
+            row.detect_mode = detect_mode.select
+            row.timestamp = 0
+            row.option.valid = False
+
+        def step(n, total):
+            if n == 1:
+                play = self.row("PLAY")
+                play.detect_mode = detect_mode.play
+                play.judge = Judge(pg=100)
+                self.assertEqual(db.persist_one(play), "saved")
+            if n == 2:
+                raise OSError("synthetic CSV failure")
+
+        with self.assertRaises(OSError):
+            OfficialCsvImporter(db).apply(OfficialCsvImportPlan(results=rows), step)
+        db.save()
+        db.load()
+        self.assertEqual([r.title for r in db.results], ["PLAY"])
+
+    def test_stale_stats_cannot_repopulate_cache(self):
+        db = self.db
+        a, b = self.row("A"), self.row("B")
+        for r in (a, b):
+            db.song_database.add(OneSongInfo(r.title, r.play_style, r.difficulty,
+                                             level=12, notes=1000))
+        db.persist_one(a)
+        captured, resume = threading.Event(), threading.Event()
+        original = db.get_all_best_results
+
+        def delayed_read():
+            result = original()
+            captured.set()
+            if not resume.wait(5):
+                raise TimeoutError("writer did not complete")
+            return result
+
+        from concurrent.futures import ThreadPoolExecutor
+        with patch.object(db, "get_all_best_results", side_effect=delayed_read):
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                reader = executor.submit(db._level_stats)
+                try:
+                    self.assertTrue(captured.wait(5))
+                    db.persist_one(b)
+                finally:
+                    resume.set()
+                reader.result(timeout=5)
+        self.assertEqual(db._level_stats()["sp"]["12"]["total"], 2)
+
+    def selection(self, title):
+        row = self.row(title)
+        row.detect_mode = detect_mode.select
+        row.timestamp = 0
+        row.option.valid = False
+        return row
+
+    def test_csv_interleaving(self):
+        from concurrent.futures import ThreadPoolExecutor
+        for fail in (False, True):
+            paused, resume = threading.Event(), threading.Event()
+            plan = OfficialCsvImportPlan(results=[self.selection(f"{fail}-{i}") for i in range(2)])
+
+            def progress(n, total):
+                if n == 1:
+                    paused.set()
+                    self.assertTrue(resume.wait(5))
+                elif fail:
+                    raise OSError
+
+            with ThreadPoolExecutor(1) as pool:
+                job = pool.submit(OfficialCsvImporter(self.db).apply, plan, progress)
+                try:
+                    self.assertTrue(paused.wait(5))
+                    self.assertFalse(any(r.title == f"{fail}-0" for r in self.db.results))
+                    play = self.row(f"play-{fail}")
+                    play.detect_mode = detect_mode.play
+                    self.db.persist_one(play)
+                finally:
+                    resume.set()
+                if fail:
+                    with self.assertRaises(OSError):
+                        job.result()
+                else:
+                    job.result()
+            for _ in range(2):
+                self.db.load()
+                titles = [r.title for r in self.db.results]
+                self.assertEqual(titles.count(play.title), 1)
+                self.assertEqual(sum(t.startswith(f"{fail}-") for t in titles), 0 if fail else 2)
+                self.db.save()
+
+    def window(self):
+        w = Mock(result_database=self.db, current_mode=detect_mode.play, _play_sequence=1,
+                 current_judge=Judge(pg=100), today_judge=Judge(), play_count=0,
+                 _recognizing=False, _previous_tick=0, _pending_saves={}, _result_screen_handled=False)
+        for name, value in dict(logger=Mock(), QTimer=Mock(), DetailedResult=DetailedResult,
+                                clear_lamp=clear_lamp).items():
+            guard = patch.object(gui, name, value, create=True)
+            guard.start()
+            self.addCleanup(guard.stop)
+        for name in ("main_loop", "on_mode_changed", "process_result_mode", "_persist_record"):
+            setattr(w, name, MethodType(gui.window_method(name), w))
+        w._active_imports = set()
+        w._switching_account = w._closing = False
+        w._finished_play = None
+        w.otoge_input_viewer_client.finish_play.return_value = None
+        w.detect_current_mode.return_value = detect_mode.result
+        play = self.row("PLAY")
+        play.detect_mode = detect_mode.play
+        play.judge = Judge(pg=100)
+        w.screen_reader.read_play_screen.return_value = play
+        w.screen_reader.read_result_screen.return_value = DetailedResult(None, self.row("Score"))
+        w._set_result_screen_handled.side_effect = lambda flag: setattr(w, "_result_screen_handled", flag)
+        return w
+
+    def test_lane_failure_three_ticks(self):
+        w = self.window()
+        w.random_lane_analysis.end_play.side_effect = OSError
+        w._reconcile_lane_chart_with_result.side_effect = OSError
+        for _ in range(3):
+            w.main_loop()
+        self.assertEqual(w.current_mode, detect_mode.result)
+        self.assertEqual(w.today_judge.notes, 100)
+        self.assertEqual(w.current_judge.notes, 0)
+        self.assertEqual(w.play_count, 1)
+        w.execute_obs_triggers.assert_called_once_with("result_start")
+        self.db.load()
+        self.assertEqual([r.title for r in self.db.results], ["PLAY", "Score"])
+
+    def test_oiv_and_database_failure(self):
+        w = self.window()
+        w.otoge_input_viewer_client.finish_play.side_effect = OSError
+        with patch.object(self.db.database, "insert_result", side_effect=OSError):
+            w.main_loop()
+        self.assertEqual(w.current_mode, detect_mode.result)
+        self.assertIn(("play", 1), w._pending_saves)
+        gui.window_method("_retry_saves")(w)
+        self.assertEqual(w.today_judge.notes, 100)
+        self.assertFalse(w._pending_saves)
+
+    def test_manual_retry(self):
+        w = self.window()
+        register = gui.window_method("_register_music_select_result")
+        detail = DetailedResult(None, self.selection("Edited"))
+        with patch.object(self.db.database, "insert_result", side_effect=OSError):
+            with self.assertRaises(OSError):
+                register(w, detail)
+        self.assertFalse(self.db.results)
+        self.assertFalse(self.db.database.get_all_results())
+        self.assertTrue(register(w, detail))
+        w.fetch_bpim2_async.assert_called_once()
+        w.voice_guidance.announce.assert_not_called()
+        self.assertEqual(w.play_count, 0)
+        self.db.load()
+        self.assertEqual([r.title for r in self.db.results], ["Edited"])
+
+    def test_csv_correction_rechecks_id_and_expected_score(self):
+        from src.official_csv_import import OfficialCsvBest
+        db = self.db
+        row = self.row("A")
+        db.persist_one(row)
+        db.persist_one(self.row("B"))
+        db.song_database.add(OneSongInfo(row.title, row.play_style, row.difficulty, level=12, notes=1000))
+        importer = OfficialCsvImporter(db)
+        best = OfficialCsvBest("A", row.difficulty, 1400, row.bp, row.lamp)
+        plan = importer.build_plan([best], row.play_style)
+        self.assertEqual(plan.delete_indexes, {0})
+        db.results.reverse()
+        row.score += 1
+        db.save()
+        with self.assertRaises(RuntimeError):
+            importer.apply(plan)
+        db.load()
+        self.assertEqual(db.results[0].score, 1501)
+        plan = importer.build_plan([best], row.play_style)
+        db.results.reverse()
+        with patch.object(db.database, "insert_result", side_effect=OSError):
+            with self.assertRaises(OSError):
+                importer.apply(plan)
+        self.assertCountEqual([r.score for r in db.results], [1501, 1500])
+        db.load()
+        self.assertCountEqual([r.score for r in db.results], [1501, 1500])
+        db.results.reverse()
+        importer.apply(plan)
+        db.save()
+        db.load()
+        self.assertEqual({r.title: r.score for r in db.results}, {"A": 1400, "B": 1500})
+
+    def test_csv_same_chart_concurrent_better_score(self):
+        def register(n, total):
+            better = self.row("A")
+            better.score += 10
+            self.db.persist_one(better)
+        plan = OfficialCsvImportPlan(results=[self.selection("A")])
+        summary = OfficialCsvImporter(self.db).apply(plan, register)
+        self.assertEqual(summary.skipped, 1)
+        self.db.load()
+        self.assertEqual([r.score for r in self.db.results], [1510])
+
+    def test_csv_blocks_account_switch_and_rejects_stale_storage(self):
+        w = self.window()
+        w.current_mode = detect_mode.select
+        w._official_csv_worker.isRunning.return_value = True
+        with patch.object(self.db, "switch_storage") as switch:
+            gui.window_method("switch_account")(w, 2)
+            switch.assert_not_called()
+            w.refresh_account_menu.assert_called_once()
+        plan = OfficialCsvImportPlan(results=[self.selection("A")], storage=self.db.database)
+        self.db.switch_storage(self.db.storage_path.with_name("other.sqlite"))
+        with self.assertRaises(RuntimeError):
+            OfficialCsvImporter(self.db).apply(plan)
+        self.assertFalse(self.db.results)
+
+    def test_image_uses_local_or_cached_bpi_and_does_not_fetch(self):
+        row = self.row("A")
+        self.db.persist_one(row)
+        detail = DetailedResult(None, row, level=12)
+        with patch("src.result._fetch_bpim2_bpi") as fetch:
+            self.assertEqual(detail.get_bpi_detail(allow_fetch=False).source, "local")
+            row.bpim2 = 12.34
+            self.assertEqual(detail.get_bpi_detail(allow_fetch=False).value, 12.34)
+            fetch.assert_not_called()
+
+    def test_bpim2_retries_and_ignores_previous_storage_after_round_trip(self):
+        db = self.db
+        row = self.row("A")
+        db.persist_one(row)
+        original = db.database
+        answer = BpiDetail(value=12.34, source="bpim2", arena_averages=[])
+        with patch.object(db.database, "update_result", side_effect=OSError):
+            with self.assertRaises(OSError):
+                db.update_bpim2(original, row, answer)
+        self.assertIsNone(row.bpim2)
+        self.assertTrue(db.update_bpim2(original, row, answer))
+        self.assertFalse(db.update_bpim2(original, row, answer))
+        path = db.storage_path
+        db.switch_storage(path.with_name("other.sqlite"))
+        db.switch_storage(path)
+        answer.value = 10.0
+        self.assertFalse(db.update_bpim2(original, row, answer))
+        self.assertEqual(db.results[0].bpim2, 12.34)
+
+    def test_level_cache_restarts_after_storage_change(self):
+        db = self.db
+        row = self.row("A")
+        db.song_database.add(OneSongInfo(row.title, row.play_style, row.difficulty, level=12, notes=1000))
+        db.persist_one(row)
+        original = db.get_all_best_results
+        def read():
+            old = original()
+            if old:
+                db.switch_storage(db.storage_path.with_name("other.sqlite"))
+            return old
+        with patch.object(db, "get_all_best_results", side_effect=read):
+            self.assertFalse(db._level_stats()["sp"])
+
+    def test_same_chart_fetch_is_serialized_and_current_history_is_preserved(self):
+        from src.result import OneResult
+        w = self.window()
+        w._closing = False
+        w._bpim2_requests = {}
+        w._bpim2_retries = {}
+        w.config.selected_account_id = 1
+        thread = Mock()
+        for name, value in dict(OneResult=OneResult, copy=copy, threading=thread).items():
+            guard = patch.object(gui, name, value, create=True)
+            guard.start()
+            self.addCleanup(guard.stop)
+        for name in ("_bpim2_fetch_key", "fetch_bpim2_async", "on_bpim2_fetch_finished", "_store_bpim2"):
+            setattr(w, name, MethodType(gui.window_method(name), w))
+        db = self.db
+        db.current_history = ("other", None, None)
+        for i in range(3):
+            row = self.row("A")
+            row.timestamp += i
+            row.score += int(i == 2)
+            db.persist_one(row)
+            w.fetch_bpim2_async(DetailedResult(None, row, level=12))
+        thread.Thread.assert_called_once()
+        answer = BpiDetail(value=12.34, source="bpim2", arena_averages=[])
+        with patch.object(db, "broadcast_history_cursong_data") as history:
+            first = db.results[0]
+            w.on_bpim2_fetch_finished(first, answer, w._bpim2_fetch_key(first))
+            self.assertEqual(thread.Thread.call_count, 2)
+            w.on_bpim2_fetch_finished(row, None, w._bpim2_fetch_key(row))
+            self.assertFalse(w._bpim2_requests)
+            history.assert_not_called()
+        db.load()
+        self.assertEqual([r.bpim2 for r in db.results], [12.34, 12.34, None])
+
+    def test_uncommitted_add_is_not_flushed_by_play(self):
+        db = self.db
+        db.add(self.row("uncommitted"))
+        play = self.row("play")
+        play.detect_mode = detect_mode.play
+        db.persist_one(play)
+        self.assertEqual([r["title"] for r in db.database.get_all_results()], ["play"])
+
+    def test_automatic_selection_retries_without_repeated_writes(self):
+        w = self.window()
+        w._last_import = w._select_retry = None
+        w._select_overlay_data = {}
+        w.config.enable_random_lane_analysis = False
+        detail = DetailedResult(None, self.selection("A"), level=12)
+        detail.music_select_difficulty_confirmed = True
+        w.screen_reader.read_music_select_screen.return_value = detail
+        process = gui.window_method("process_select_mode")
+        with patch.object(self.db, "persist_one", side_effect=OSError) as save:
+            for _ in range(30):
+                process(w)
+            save.assert_called_once()
+        self.assertIsNone(w._last_import)
+        with patch("time.monotonic", return_value=w._select_retry[1]):
+            process(w)
+        self.assertEqual(len(self.db.results), 1)

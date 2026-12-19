@@ -535,6 +535,7 @@ dependencies = [
     { name = "pillow" },
     { name = "pyside6" },
     { name = "spoutgl", marker = "sys_platform == 'win32'" },
+    { name = "stream-helper-core" },
     { name = "websockets" },
 ]
 
@@ -552,6 +553,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=12.1.0" },
     { name = "pyside6", specifier = ">=6.10.2" },
     { name = "spoutgl", marker = "sys_platform == 'win32'", specifier = ">=0.1.1" },
+    { name = "stream-helper-core", url = "https://github.com/dj-kata/stream_helper_core/archive/f1e084e6911f9c7b59683211325edd52e08f62c5.tar.gz" },
     { name = "websockets", specifier = ">=16.0" },
 ]
 
@@ -3780,6 +3782,25 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/d5/89/b2e54e07ca7973b2d27ebce2e2343d54e0bd34b9b1ef9963fc73e95d2bda/spoutgl-0.1.1-cp313-cp313-win32.whl", hash = "sha256:a99323be6df9d0b7c245a783409b1ccec64bac99cc5b26752f3174dd1fabe7d0", size = 285592, upload-time = "2025-03-22T03:46:13.483Z" },
     { url = "https://files.pythonhosted.org/packages/80/22/0ad70c6843a04d49a8dafff0ab1fb69e43f581c6179a9987d9bfc62d91a0/spoutgl-0.1.1-cp313-cp313-win_amd64.whl", hash = "sha256:29ae2e4316c31872b6f05421581ce8a61241e7d01e1363103515e1661ad24857", size = 333859, upload-time = "2025-03-22T03:46:14.904Z" },
 ]
+
+[[package]]
+name = "stream-helper-core"
+version = "0.3.0"
+source = { url = "https://github.com/dj-kata/stream_helper_core/archive/f1e084e6911f9c7b59683211325edd52e08f62c5.tar.gz" }
+sdist = { hash = "sha256:196d578cea0e71a27b311464abd90ab8f80eb795011c097fd4646f449ee85645" }
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'spout'", specifier = ">=1.26" },
+    { name = "obsws-python", marker = "extra == 'obs'", specifier = ">=1.8,<2" },
+    { name = "packaging", marker = "extra == 'updates'", specifier = ">=24" },
+    { name = "pyside6", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'spout'", specifier = ">=6.7" },
+    { name = "pyside6", marker = "extra == 'qt'", specifier = ">=6.7" },
+    { name = "requests", marker = "extra == 'updates'", specifier = ">=2.32.4,<3" },
+    { name = "spoutgl", marker = "python_full_version < '3.14' and implementation_name == 'cpython' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'spout'", specifier = "==0.1.1" },
+    { name = "websockets", marker = "extra == 'websocket'", specifier = ">=15" },
+]
+provides-extras = ["qt", "updates", "websocket", "obs", "spout"]
 
 [[package]]
 name = "striprtf"

@@ -45,6 +45,55 @@ class RandomLaneIntegrationTests(unittest.TestCase):
             self.analysis.chart_key, self.analysis.chart_meta, self.events
         )
 
+    def test_failed_registration_closes_session_once(self):
+        import sqlite3
+        self.start()
+        self.analysis.recorder.events = self.events
+        self.analysis._play_context["recording_identified"] = True
+        with patch.object(self.analysis, "_save_chart", side_effect=sqlite3.OperationalError) as save, \
+                patch.object(lane.logger, "warning") as warning:
+            self.analysis.end_play()
+            self.analysis.end_play()
+            save.assert_called_once()
+            warning.assert_called_once()
+        self.assertIsNone(self.analysis.mode)
+        self.assertFalse(self.analysis._play_context.get("registered_key"))
+
+    def test_gap_prevents_overwrite_and_observe_reanalysis(self):
+        self.save_chart()
+        for option in ("REGULAR", "RANDOM"):
+            self.start(option)
+            key = self.analysis.chart_key
+            if option == "REGULAR":
+                self.analysis.recorder.events = self.events[:-1]
+                self.analysis._play_context["recording_identified"] = True
+            else:
+                self.analysis.mode = "observe"
+                self.analysis.analyzer = Mock(layout="7654321")
+                self.analysis.result_layout = "7654321"
+            with patch.object(self.analysis, "_process_frame"):
+                self.analysis.process_frame(None, 1, 1)
+                self.analysis.process_frame(None, 2, 2)
+            self.analysis.end_play()
+            self.assertFalse(self.analysis.correct_result_chart(
+                title="other", style="sp", difficulty="ANOTHER"))
+            self.assertEqual(self.analysis._load_chart(key), self.events)
+            if option == "RANDOM":
+                self.assertEqual(self.analysis.result_layout, "7654321")
+
+    def test_analysis_error_discards_recording_until_next_play(self):
+        self.start()
+        with patch.object(self.analysis, '_process_frame', side_effect=ValueError), \
+                patch.object(self.analysis, '_save_chart') as save:
+            with self.assertRaises(ValueError):
+                self.analysis.process_frame(None)
+            self.analysis.end_play()
+            save.assert_not_called()
+        self.assertIsNone(self.analysis.get_result_lane_layout())
+        self.assertIsNone(self.analysis._play_context)
+        self.start()
+        self.assertEqual(self.analysis.mode, 'record')
+
     def test_registered_chart_lookup_uses_chart_metadata(self):
         self.assertFalse(self.analysis.has_registered_chart('test song', 'sp', 'ANOTHER'))
         self.save_chart()

@@ -472,7 +472,7 @@
     }
 
     function getWebSocketUrl() {
-        return 'ws://' + getWebSocketHost() + ':' + getWebSocketPort();
+        return 'ws://' + getWebSocketHost() + ':' + getWebSocketPort() + '/?topics=today_stats';
     }
 
     function getNotesGraphDays() {
@@ -669,13 +669,16 @@
 
     // --- WebSocket ---
     var ws = null;
-    var snapshotRequestInterval = null;
+    var snapshotTimer = null;
     var activeWebSocketUrl = '';
 
-    function requestSnapshot() {
-        if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'request_snapshot' }));
-        }
+    function waitForSnapshot(delay) {
+        snapshotTimer = setTimeout(function() {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'request_snapshot' }));
+                waitForSnapshot(Math.min(delay * 2, 16000));
+            }
+        }, delay);
     }
 
     function connectWebSocket() {
@@ -683,20 +686,16 @@
         ws = new WebSocket(activeWebSocketUrl);
 
         ws.onopen = function() {
-            requestSnapshot();
-            if (snapshotRequestInterval) {
-                clearInterval(snapshotRequestInterval);
-            }
-            snapshotRequestInterval = setInterval(requestSnapshot, 1000);
+            waitForSnapshot(1000);
         };
 
         ws.onmessage = function(event) {
             try {
                 var msg = JSON.parse(event.data);
                 if (msg.type === 'today_stats') {
-                    if (snapshotRequestInterval) {
-                        clearInterval(snapshotRequestInterval);
-                        snapshotRequestInterval = null;
+                    if (snapshotTimer) {
+                        clearTimeout(snapshotTimer);
+                        snapshotTimer = null;
                     }
                     renderAll(msg.data);
                 }
@@ -708,6 +707,8 @@
         ws.onerror = function() {};
 
         ws.onclose = function() {
+            if (snapshotTimer) clearTimeout(snapshotTimer);
+            snapshotTimer = null;
             setTimeout(connectWebSocket, 3000);
         };
     }
@@ -720,8 +721,8 @@
     }, 1000);
 
     window.addEventListener('beforeunload', function() {
-        if (snapshotRequestInterval) {
-            clearInterval(snapshotRequestInterval);
+        if (snapshotTimer) {
+            clearTimeout(snapshotTimer);
         }
         if (ws) ws.close();
     });

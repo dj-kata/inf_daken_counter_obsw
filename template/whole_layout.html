@@ -766,8 +766,10 @@
             });
             
             // info_grid用のデータ読み込み開始
-            setInterval(loadInfoGridXml, 1000);
-            loadInfoGridXml();
+            if (document.querySelector('notes, notes_month, plays, score_rate, playtime, pace')) {
+                setInterval(loadInfoGridXml, 1000);
+                loadInfoGridXml();
+            }
 
             // メッセージ更新開始
             setInterval(updateMessage, 1000);

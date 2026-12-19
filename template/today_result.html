@@ -404,7 +404,7 @@
         }
 
         function getWebSocketUrl() {
-            return `ws://${getWebSocketHost()}:${getWebSocketPort()}`;
+            return `ws://${getWebSocketHost()}:${getWebSocketPort()}/?topics=today_updates`;
         }
         
         let ws = null;

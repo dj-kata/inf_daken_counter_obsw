@@ -21,6 +21,7 @@ function loadView(name) {
         getComputedStyle: () => ({getPropertyValue: () => ''}),
         setTimeout: (fn, ms) => schedule(fn, ms, false),
         setInterval: (fn, ms) => schedule(fn, ms, true),
+        clearTimeout: timer => timers.delete(timer),
         clearInterval: timer => timers.delete(timer),
         WebSocket: class {
             constructor(url) { this.url = url; sockets.push(this); }
@@ -50,6 +51,13 @@ for (const name of ['graph', 'option', 'history_cursong', 'today_result', 'today
     test(name + ' waits for the current WebSocket attempt before retrying', () => {
         const {sockets, retryTick} = loadView(name);
         assert.equal(new URL(sockets[0].url).host, '127.0.0.1:8767');
+        const expected = {
+            rival: 'history_cursong', result_rival_images: 'rival_images',
+            today_result: 'today_updates', today_receipt: 'today_updates',
+            today_result_for_score: 'today_updates'
+        };
+        const view = name.split('/').pop();
+        assert.equal(new URL(sockets[0].url).searchParams.get('topics'), expected[view] || view);
         sockets[0].onclose();
         retryTick();
         assert.equal(sockets.length, 2);

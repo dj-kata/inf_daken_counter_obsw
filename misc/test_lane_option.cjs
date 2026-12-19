@@ -169,7 +169,13 @@ test('random_lane stays numeric even with the default option-name setting', () =
 test('random lane receives WebSocket state and reconnects using configured address', () => {
     const {elements, sockets, timeouts} = load('template/random_lane.html',
         '?websocket_host=192.0.2.10&websocket_port=9876');
-    assert.equal(sockets[0].url, 'ws://192.0.2.10:9876');
+    function checkLaneAddress(socket) {
+        const url = new URL(socket.url);
+        assert.equal(url.protocol, 'ws:');
+        assert.equal(url.host, '192.0.2.10:9876');
+        assert.deepEqual(url.searchParams.getAll('topics'), ['random_lane']);
+    }
+    checkLaneAddress(sockets[0]);
     sockets[0].onmessage({data: JSON.stringify({type: 'random_lane',
         data: {phase: 'confirmed', option: 'RANDOM', layout: '3172654'}})});
     assert.equal(digits(elements.get('layout').innerHTML).map(key => key[2]).join(''), '3172654');
@@ -181,6 +187,7 @@ test('random lane receives WebSocket state and reconnects using configured addre
     assert.equal(timeouts.length, 1);
     timeouts[0]();
     assert.equal(sockets.length, 2);
+    checkLaneAddress(sockets[1]);
     sockets[1].onmessage({data: JSON.stringify({type: 'random_lane',
         data: {phase: 'partial', option: 'RANDOM', layout: '???1???'}})});
     assert.equal(digits(elements.get('layout').innerHTML).map(key => key[2]).join(''), '1');

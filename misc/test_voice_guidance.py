@@ -11,7 +11,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from src.config import Config
-from src.classes import clear_lamp, config_autosave_image
+from src import performance as perf
+from src.classes import clear_lamp, config_autosave_image, detect_mode
 from src.voice_guidance import (VOICE_DEFAULTS, VOICE_TEST_MESSAGES, VoiceGuidance,
                                 chart_announcements, personal_best_announcements,
                                 start_voice_preview, synthesize, OBS_CONTROL_WARNING, SPOUT_WARNING)
@@ -73,11 +74,13 @@ class PersonalBestResultIntegrationTests(unittest.TestCase):
         tree = ast.parse(Path('notes_counter.pyw').read_text(encoding='utf-8'))
         window = next(node for node in tree.body if isinstance(node, ast.ClassDef)
                       and node.name == 'MainWindow')
-        method = next(node for node in window.body if isinstance(node, ast.FunctionDef)
-                      and node.name == 'process_result_mode')
+        methods = [node for node in window.body if isinstance(node, ast.FunctionDef)
+                   and node.name in ('process_result_mode', '_persist_record', '_save_current_image')]
+        self.timer = Mock()
         namespace = dict(clear_lamp=clear_lamp, config_autosave_image=config_autosave_image,
+                         perf=perf, detect_mode=detect_mode, QTimer=self.timer,
                          get_title_with_chart=Mock(), logger=Mock())
-        exec(compile(ast.Module(body=[method], type_ignores=[]), 'notes_counter.pyw', 'exec'), namespace)
+        exec(compile(ast.Module(body=methods, type_ignores=[]), 'notes_counter.pyw', 'exec'), namespace)
         self.process = namespace['process_result_mode']
         self.result = personal_best_result(
             chart_id='test', title='test', play_style=None, difficulty=None, playspeed=None,
@@ -86,7 +89,13 @@ class PersonalBestResultIntegrationTests(unittest.TestCase):
         self.window._result_screen_handled = False
         self.window.result_pre = self.result
         self.window.score_viewer = None
-        self.window.result_database.add.return_value = True
+        self.window._closing = False
+        self.window.current_mode = detect_mode.result
+        self.window.result_timestamp = 123
+        self.window._pending_saves = {}
+        for name in ('_persist_record', '_save_current_image'):
+            setattr(self.window, name, namespace[name].__get__(self.window))
+        self.window.result_database.persist_one.return_value = "saved"
         self.window.screen_reader.read_result_screen.return_value = SimpleNamespace(result=self.result)
         self.window.config.autosave_image_mode = config_autosave_image.invalid
         self.window._set_result_screen_handled.side_effect = lambda value: setattr(
@@ -95,12 +104,12 @@ class PersonalBestResultIntegrationTests(unittest.TestCase):
     def test_accepted_result_is_announced_once_even_when_screen_is_read_again(self):
         self.process(self.window)
         self.process(self.window)
-        self.window.result_database.save.assert_called_once()
+        self.window.result_database.persist_one.assert_called_once_with(self.result)
         self.window.voice_guidance.personal_best.assert_called_once_with(self.result)
         self.window.voice_guidance.announce.assert_called_once_with('result_saved', 'リザルトを保存しました')
 
     def test_rejected_or_unstable_result_is_not_announced(self):
-        self.window.result_database.add.return_value = False
+        self.window.result_database.persist_one.return_value = "rejected"
         self.process(self.window)
         self.window.voice_guidance.personal_best.assert_not_called()
         self.window.voice_guidance.announce.assert_not_called()
@@ -111,9 +120,17 @@ class PersonalBestResultIntegrationTests(unittest.TestCase):
         self.window.voice_guidance.announce.assert_not_called()
 
     def test_save_failure_does_not_announce_success(self):
-        self.window.result_database.save.side_effect = OSError('save failed')
+        self.window.result_database.persist_one.side_effect = [OSError('save failed'), 'saved']
         self.process(self.window)
         self.window.voice_guidance.announce.assert_not_called()
+
+        self.assertFalse(self.window._result_screen_handled)
+        self.process(self.window)
+        self.window.result_database.persist_one.assert_called_once()
+        self.timer.singleShot.call_args.args[1]()
+        self.assertTrue(self.window._result_screen_handled)
+        self.window.voice_guidance.announce.assert_called_once()
+        self.assertFalse(self.window._pending_saves)
 
     def test_result_without_personal_best_update_still_announces_saved(self):
         self.result.lamp = self.result.pre_lamp

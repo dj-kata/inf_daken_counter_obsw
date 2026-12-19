@@ -260,7 +260,7 @@
         }
 
         function getWebSocketUrl() {
-            return 'ws://' + getWebSocketHost() + ':' + getWebSocketPort();
+            return 'ws://' + getWebSocketHost() + ':' + getWebSocketPort() + '/?topics=history_cursong';
         }
 
         var activeWebSocketUrl = '';

@@ -86,7 +86,7 @@
     }
 
     function getWebSocketUrl() {
-        return `ws://${getWebSocketHost()}:${getWebSocketPort()}`;
+        return `ws://${getWebSocketHost()}:${getWebSocketPort()}/?topics=random_lane`;
     }
     let ws = null;
     let reconnectTimer = null;

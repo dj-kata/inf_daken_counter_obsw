@@ -12,6 +12,8 @@ import numpy as np
 
 from src.logger import get_logger
 
+from src import performance as perf
+
 logger = get_logger(__name__)
 
 TARGET_SIZE = (1920, 1080)
@@ -30,7 +32,9 @@ class SpoutCapture:
     """Receive RGB frames on a worker thread without blocking the Qt loop."""
 
     def __init__(self, frame_callback=None):
+        self.read_interval = 0.0
         self.frame_callback = frame_callback
+        self._with_metadata = False
         self._thread = None
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
@@ -38,6 +42,7 @@ class SpoutCapture:
         self._status = None
         self._last_status = None
         self._connected = False
+        self._generation = self._sequence = self._completed_ns = 0
         self._latest_frame = None
         self._surface = None
 
@@ -53,9 +58,10 @@ class SpoutCapture:
 
     def start(self, sender_name: str):
         sender_name = str(sender_name or "Spout_OBS_Filter").strip() or "Spout_OBS_Filter"
-        if self._thread and self._thread.is_alive() and sender_name == self._sender_name:
-            return False
-        if not self.stop():
+        if (self._thread and self._thread.is_alive() and not self._stop_event.is_set()
+                and sender_name == self._sender_name):
+            return True
+        if not self.stop(timeout=0):
             self._emit_status("error", "Spout受信スレッドを停止できませんでした")
             return False
         self._sender_name = sender_name
@@ -88,23 +94,32 @@ class SpoutCapture:
         self._thread.start()
         return True
 
-    def stop(self):
+    @property
+    def stopping(self):
+        return self._thread is not None and self._stop_event.is_set()
+
+    def stop(self, timeout=1.0):
         thread = self._thread
         self._stop_event.set()
         if thread and thread.is_alive() and thread is not threading.current_thread():
-            thread.join(timeout=1.0)
+            thread.join(timeout=timeout)
         stopped = thread is None or not thread.is_alive()
+        with self._lock:
+            self._connected = False
+            self._latest_frame = None
         if stopped:
             self._thread = None
             self._surface = None
-            with self._lock:
-                self._connected = False
-                self._latest_frame = None
         return stopped
 
-    def set_frame_callback(self, frame_callback):
+    def set_frame_callback(self, frame_callback, *, with_metadata=False):
         with self._lock:
             self.frame_callback = frame_callback
+            self._with_metadata = with_metadata
+
+    def latest_sample(self):
+        with self._lock:
+            return self._latest_frame, self._generation, self._sequence, self._completed_ns
 
     def get_latest_frame(self):
         with self._lock:
@@ -228,11 +243,14 @@ class SpoutCapture:
                 next_sender_check = 0.0
                 last_receive_at = time.monotonic()
                 last_read_at = None
+                callback_errors = 0
                 fallback_reported = False
                 self._emit_status("waiting", f"Spout送信待ち: {self._sender_name}")
 
                 while not self._stop_event.is_set():
+                    began = perf.start()
                     result = receiver.receiveTexture(texture.value, GL_TEXTURE_2D, False, 0)
+                    perf.finish("spout.receive" if result else "spout.receive_failed", began)
                     is_connected = bool(receiver.isConnected())
                     width = int(receiver.getSenderWidth())
                     height = int(receiver.getSenderHeight())
@@ -283,6 +301,9 @@ class SpoutCapture:
 
                     size = (width, height)
                     if width <= 0 or height <= 0:
+                        texture_size = None
+                        with self._lock:
+                            self._latest_frame = None
                         self._stop_event.wait(0.01)
                         continue
 
@@ -300,20 +321,29 @@ class SpoutCapture:
                             None,
                         )
                         pixels = np.empty((height, width, 4), dtype=np.uint8)
+                        with self._lock:
+                            self._generation += 1
+                            self._latest_frame = None
                         texture_size = size
+                        last_read_at = None
+                        pending_new = False
                         continue
 
                     fallback_due = (
                         last_read_at is None
                         or now - last_read_at >= FALLBACK_FRAME_INTERVAL
                     )
-                    if result and pixels is not None and (is_frame_new or fallback_due):
-                        if not is_frame_new and not fallback_reported:
+                    # A new-frame flag can be a single pulse between read deadlines.
+                    pending_new |= bool(result and is_frame_new)
+                    due = last_read_at is None or now - last_read_at + 1e-9 >= self.read_interval
+                    if result and pixels is not None and due and (pending_new or fallback_due):
+                        if not pending_new and not fallback_reported:
                             logger.warning(
                                 "isFrameNewが検出できないため定期読み取りへ切り替えます"
                             )
                             fallback_reported = True
                         gl.glBindTexture(GL_TEXTURE_2D, texture.value)
+                        began = perf.start()
                         gl.glGetTexImage(
                             GL_TEXTURE_2D,
                             0,
@@ -321,19 +351,37 @@ class SpoutCapture:
                             GL_UNSIGNED_BYTE,
                             pixels.ctypes.data_as(ctypes.c_void_p),
                         )
+                        perf.finish("spout.readback" if pending_new else "spout.fallback", began)
+                        pending_new = False
+                        began = perf.start()
                         rgb = pixels[:, :, :3]
                         if size != TARGET_SIZE:
                             rgb = cv2.resize(rgb, TARGET_SIZE, interpolation=cv2.INTER_AREA)
                         else:
-                            rgb = np.ascontiguousarray(rgb)
+                            rgb = cv2.cvtColor(pixels, cv2.COLOR_RGBA2RGB)
+                        perf.finish("spout.rgb" if size == TARGET_SIZE else "spout.resize", began)
                         with self._lock:
+                            if self._stop_event.is_set():
+                                break
+                            self._sequence += 1
+                            self._completed_ns = time.perf_counter_ns()
                             self._latest_frame = rgb
                             frame_callback = self.frame_callback
+                            metadata = (self._generation, self._sequence) if self._with_metadata else ()
                         last_read_at = now
-                        if frame_callback is not None:
-                            frame_callback(rgb)
+                        if frame_callback is not None and not self._stop_event.is_set():
+                            began = perf.start()
+                            try:
+                                frame_callback(rgb, *metadata)
+                            except Exception:
+                                callback_errors += 1
+                                if callback_errors == 1 or callback_errors % 100 == 0:
+                                    logger.exception("Spout解析エラー (%d回)", callback_errors)
+                            perf.finish("spout.callback", began)
 
+                    began = perf.start()
                     receiver.waitFrameSync(self._sender_name, 16)
+                    perf.finish("spout.sync", began)
         finally:
             if gl is not None and texture.value:
                 try:

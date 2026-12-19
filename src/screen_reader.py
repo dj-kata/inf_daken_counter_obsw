@@ -225,10 +225,13 @@ class ScreenReader:
             ret = DetailedResult(songinfo=songinfo, result=result)
             ret.music_select_difficulty_confirmed = is_difficulty_confirmed
 
-            # 最後に認識したものを記憶
-            self.last_select_title = title
-            self.last_select_difficulty = diff
-            self.last_select_style = style
+            # Never associate the preceding chart with a new, unconfirmed selection.
+            if is_difficulty_confirmed and diff is not None and style is not None:
+                self.last_select_title = title
+                self.last_select_difficulty = diff
+                self.last_select_style = style
+            elif (title, style, diff) != (self.last_select_title, self.last_select_style, self.last_select_difficulty):
+                self.last_select_title = self.last_select_difficulty = self.last_select_style = None
         return ret
     
     def read_play_screen(self, judge:Judge) -> OneResult:
