@@ -339,7 +339,7 @@ class MainWindow(MainWindowUI):
     manual_music_select_import_requested = Signal()
     bpim2_fetch_finished = Signal(object, object, object)
     
-    def __init__(self, config=None, updater=None):
+    def __init__(self, config=None, updater=None, resource_stop=None):
         # 設定とデータベースの初期化
         self.config = config or Config()
         self.updater = updater or create_updater(
@@ -382,6 +382,7 @@ class MainWindow(MainWindowUI):
         self._pending_average_release = None
         self._active_imports = set()
         self._switching_account = False
+        self._resource_stop = resource_stop or threading.Event()
         self._closing = False
         self._shutdown_complete = False
         self._waiting_for_capture = False
@@ -2022,8 +2023,8 @@ class MainWindow(MainWindowUI):
             if answer != QMessageBox.Yes:
                 event.ignore()
                 return
+        self._resource_stop.set()
         self._closing = True
-        resource_stop.set()
         self._bpim2_retries.clear()
         self._bpim2_requests.clear()
         event.ignore()
@@ -2291,17 +2292,15 @@ class MainWindow(MainWindowUI):
             "bpi_sp.txt, bpi_dp.txtを出力しました。ファイルを開いてコピー&ペーストしてください。"
         )
 
-resource_stop = threading.Event()
 
-
-def check_resource():
+def check_resource(resource_stop):
     update_and_reload(StorageAccessor(), resource_stop)
 
 
 def main(config=None, updater=None):
     """メイン関数"""
-    resource_stop.clear()
-    threading.Thread(target=check_resource, daemon=True).start()
+    resource_stop = threading.Event()
+    threading.Thread(target=check_resource, args=(resource_stop,), daemon=True).start()
 
     # WebEngine is loaded lazily when a log overlay is first displayed.
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
@@ -2310,7 +2309,7 @@ def main(config=None, updater=None):
     app.setStyle("Fusion")  # モダンなスタイルを適用
     apply_application_theme(app, config.theme if config is not None else 'system')
     
-    window = MainWindow(config=config, updater=updater)
+    window = MainWindow(config=config, updater=updater, resource_stop=resource_stop)
     window.setWindowIcon(QIcon('src/icon.ico'))
     window.show()
     
