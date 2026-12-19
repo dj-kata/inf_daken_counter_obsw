@@ -1,10 +1,11 @@
 """OBSカタログ用HTMLをlocalhostだけに配信するHTTPサーバー。"""
 
 from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import threading
 from urllib.parse import unquote, urlsplit
+
+from stream_helper_core.loopback_http import LoopbackHTTPServer, NoCacheStaticRequestHandler
 
 from src.logger import get_logger
 
@@ -12,20 +13,12 @@ from src.logger import get_logger
 logger = get_logger(__name__)
 
 
-class _CatalogRequestHandler(SimpleHTTPRequestHandler):
+class _CatalogRequestHandler(NoCacheStaticRequestHandler):
     def __init__(self, *args, application_root: Path, **kwargs):
         self.application_root = application_root.resolve()
         self.template_dir = (self.application_root / "template").resolve()
         self.websocket_css = (self.application_root / "out" / "websocket.css").resolve()
         super().__init__(*args, directory=str(self.application_root), **kwargs)
-
-    def end_headers(self):
-        self.send_header("Cache-Control", "no-cache")
-        super().end_headers()
-
-    def log_message(self, format, *args):
-        # OBSブラウザソースからの通常アクセスはアプリログへ出力しない。
-        pass
 
     def send_head(self):
         path = unquote(urlsplit(self.path).path)
@@ -39,20 +32,12 @@ class _CatalogRequestHandler(SimpleHTTPRequestHandler):
         return target == self.websocket_css or target.is_relative_to(self.template_dir)
 
 
-class _CatalogThreadingHTTPServer(ThreadingHTTPServer):
-    # WindowsではSO_REUSEADDRにより別プロセスが同じポートを共有できるため、
-    # 固定ポートの競合を確実に検出できるよう再利用を許可しない。
-    allow_reuse_address = False
-    daemon_threads = True
-    block_on_close = False
-
-
 class HtmlCatalogHTTPServer:
     """設定された固定ポートでHTMLを配信する。"""
 
     def __init__(self, application_root: Path):
         self.application_root = Path(application_root).resolve()
-        self.httpd: ThreadingHTTPServer | None = None
+        self.httpd: LoopbackHTTPServer | None = None
         self.thread: threading.Thread | None = None
         self.port: int | None = None
 
@@ -66,7 +51,7 @@ class HtmlCatalogHTTPServer:
             application_root=self.application_root,
         )
         try:
-            self.httpd = _CatalogThreadingHTTPServer(("127.0.0.1", port), handler)
+            self.httpd = LoopbackHTTPServer(port, handler)
         except OSError as error:
             logger.error(f"OBSカタログHTTPポート {port} を使用できません: {error}")
             self.httpd = None
