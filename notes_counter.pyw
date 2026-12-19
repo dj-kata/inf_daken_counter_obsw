@@ -487,6 +487,7 @@ class MainWindow(MainWindowUI):
         self.display_timer.timeout.connect(self._update_voice_obs_errors)
         self.display_timer.timeout.connect(self._poll_random_lane_spout_status)
         self.display_timer.timeout.connect(self.update_game_overlay)
+        self._refresh_mobile_score_url()
         self.display_timer.start(500)
 
         # 選曲画面BPI取得はカーソルが一定時間止まってから実行する
@@ -844,6 +845,7 @@ class MainWindow(MainWindowUI):
         self._update_main_timer_interval()
         if hasattr(self.result_database, "restart_mobile_http_server"):
             self.result_database.restart_mobile_http_server()
+        self._refresh_mobile_score_url()
 
         self.result_database.broadcast_today_updates_data(self.start_time_with_offset)
         self.result_database.broadcast_graph_data(self.start_time_with_offset)
@@ -2025,6 +2027,7 @@ class MainWindow(MainWindowUI):
                 event.ignore()
                 return
         self._closing = True
+        self._mobile_score_discovery.close()
         self.rival_manager.shutdown()
         self._bpim2_retries.clear()
         self._bpim2_requests.clear()

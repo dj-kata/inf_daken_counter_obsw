@@ -41,10 +41,12 @@ class AppShutdownTests(unittest.TestCase):
         self.message_box.question.side_effect = [2, 1]
         self.close_event(window, Mock())
         window.rival_manager.shutdown.assert_not_called()
+        window._mobile_score_discovery.close.assert_not_called()
         self.assertFalse(window._closing)
         window._finish_shutdown.side_effect = lambda: window.rival_manager.shutdown.assert_called_once()
         self.close_event(window, Mock())
         window._finish_shutdown.assert_called_once()
+        window._mobile_score_discovery.close.assert_called_once()
 
     def test_capture_is_stopped_before_dependencies_and_completion(self):
         window = SimpleNamespace(

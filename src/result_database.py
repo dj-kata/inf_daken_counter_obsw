@@ -13,6 +13,7 @@ from .result import (
 from .logger import get_logger
 from .config import Config
 from .database_sqlite import SQLiteDatabase
+from .network_info import DEFAULT_MOBILE_SCORE_PORT, normalize_mobile_score_port
 
 from src import performance as perf
 
@@ -269,12 +270,10 @@ class ResultDatabase:
     def _mobile_config_signature(self):
         """モバイルHTTPサーバーの再起動要否判定に使う設定値。"""
         if not self.config:
-            return (False, "0.0.0.0", 8787)
+            return (False, "0.0.0.0", DEFAULT_MOBILE_SCORE_PORT)
         enabled = bool(getattr(self.config, "mobile_score_server_enabled", False))
         host = getattr(self.config, "mobile_score_server_host", "0.0.0.0") or "0.0.0.0"
-        port = _to_int_or_none(getattr(self.config, "mobile_score_server_port", 8787))
-        if port is None:
-            port = 8787
+        port = normalize_mobile_score_port(getattr(self.config, "mobile_score_server_port", None))
         return (enabled, host, port)
 
     def restart_mobile_http_server(self, force: bool = False):
