@@ -10,7 +10,6 @@ import hashlib
 from io import BytesIO
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -21,16 +20,16 @@ import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
-from packaging import version
+from stream_helper_core import github_update
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'src/update.py'
 tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
 updater_class = next(node for node in tree.body if isinstance(node, ast.ClassDef)
                      and node.name == 'GitHubUpdater')
-namespace = dict(hashlib=hashlib, os=os, re=re, sys=sys, Path=Path, shutil=shutil, subprocess=subprocess,
+namespace = dict(github_update=github_update, os=os, sys=sys, Path=Path, shutil=shutil, subprocess=subprocess,
                  logger=Mock(), traceback=SimpleNamespace(format_exc=Mock()),
-                 messagebox=Mock(), threading=Mock(), requests=Mock(), version=version,
+                 messagebox=Mock(), threading=Mock(), requests=Mock(),
                  webbrowser=Mock())
 exec(compile(ast.Module(body=[updater_class], type_ignores=[]), str(SOURCE), 'exec'), namespace)
 GitHubUpdater = namespace['GitHubUpdater']
@@ -56,8 +55,10 @@ class UpdateTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.base = Path(directory.name) / '日本語 & space! (100%)'
         self.base.mkdir()
-        self.updater = GitHubUpdater(zipfile_basename='inf_daken_counter',
-                                     main_exe_name='notes_counter.exe')
+        self.updater = GitHubUpdater(
+            github_author='dj-kata', github_repo='inf_daken_counter_obsw',
+            zipfile_basename='inf_daken_counter', main_exe_name='notes_counter.exe',
+        )
         self.updater.base_dir = self.base
         self.updater.temp_dir = self.base / 'tmp'
         self.source = self.updater.temp_dir / 'inf_daken_counter'
@@ -163,7 +164,7 @@ class UpdateTests(unittest.TestCase):
         }
         namespace['requests'].get.return_value = response
 
-        with self.assertRaisesRegex(RuntimeError, '正式版'):
+        with self.assertRaisesRegex(github_update.GitHubUpdateError, 'stable release'):
             self.updater.get_latest_release()
 
     def test_prerelease_version_tag_is_rejected_even_without_github_flag(self):
@@ -176,7 +177,7 @@ class UpdateTests(unittest.TestCase):
         }
         namespace['requests'].get.return_value = response
 
-        with self.assertRaisesRegex(RuntimeError, 'タグがプレリリース'):
+        with self.assertRaisesRegex(github_update.GitHubUpdateError, 'prerelease tag'):
             self.updater.get_latest_release()
 
     def test_prerelease_setting_selects_highest_non_draft_release(self):
@@ -227,7 +228,7 @@ class UpdateTests(unittest.TestCase):
                 release_asset(name='Source code'),
                 release_asset(name='inf_daken_counter.zip', state='starter'),
                 release_asset(
-                    browser_download_url='https://github.com/dj-kata/example-asset',
+                    browser_download_url=ASSET_URL,
                     digest='sha256:' + 'A' * 64,
                 ),
             ],
@@ -243,7 +244,7 @@ class UpdateTests(unittest.TestCase):
             self.updater.last_release_url,
             'https://github.com/dj-kata/inf_daken_counter_obsw/releases/tag/v3.2.0',
         )
-        self.assertEqual(download_url, 'https://github.com/dj-kata/example-asset')
+        self.assertEqual(download_url, ASSET_URL)
         self.assertEqual(self.updater.last_download_digest, ASSET_DIGEST)
 
     def test_new_release_without_valid_asset_keeps_notes_but_cannot_update(self):
@@ -256,6 +257,9 @@ class UpdateTests(unittest.TestCase):
             [release_asset(digest='sha256:abc')],
             [release_asset(browser_download_url=None)],
             [release_asset(browser_download_url='http://github.com/test.zip')],
+            [release_asset(browser_download_url=ASSET_URL.replace('dj-kata', 'other-owner'))],
+            [release_asset(browser_download_url=ASSET_URL.replace('v3.2.0', 'v3.1.3'))],
+            [release_asset(browser_download_url=ASSET_URL.replace('inf_daken_counter.zip', 'other.zip'))],
         ):
             with self.subTest(assets=assets):
                 self.updater.last_download_digest = ASSET_DIGEST
@@ -274,7 +278,7 @@ class UpdateTests(unittest.TestCase):
         self.updater.include_prerelease_updates = True
         response = Mock()
         response.json.return_value = [
-            {'tag_name': '3.2.0', 'assets': [release_asset()]},
+            {'tag_name': 'v3.2.0', 'assets': [release_asset()]},
             {'tag_name': '3.3.0-beta.1', 'prerelease': True, 'body': 'Preview', 'assets': []},
         ]
         namespace['requests'].get.return_value = response
@@ -349,7 +353,7 @@ class UpdateTests(unittest.TestCase):
             'html_url': 'https://example.invalid/release',
             'prerelease': True,
             'draft': False,
-            'assets': [release_asset()],
+            'assets': [release_asset(browser_download_url=ASSET_URL.replace('v3.2.0', 'v3.3.0-beta.1'))],
         })
 
         available, latest, _download_url = self.updater.check_for_updates()
@@ -366,12 +370,15 @@ class UpdateTests(unittest.TestCase):
             zf.writestr('inf_daken_counter/lib/Qt6Core.dll', b'new')
         data = archive.getvalue()
         digest = ASSET_DIGEST if bad_digest else f'sha256:{hashlib.sha256(data).hexdigest()}'
-        response = Mock(headers={'content-length': str(len(data))})
+        response = Mock(status_code=200, headers={'Content-Length': str(len(data))})
         response.iter_content.return_value = (data[:30], b'', data[30:])
         namespace['requests'].get.return_value = nullcontext(response)
         self.updater.current_version = '3.1.2'
         self.updater.get_latest_release = Mock(return_value={
-            'tag_name': 'v3.1.3', 'assets': [release_asset(digest=digest)],
+            'tag_name': 'v3.1.3',
+            'assets': [release_asset(
+                digest=digest, browser_download_url=ASSET_URL.replace('v3.2.0', 'v3.1.3'),
+            )],
         })
         self.updater.create_gui = Mock()
         self.updater.confirm_update = Mock(return_value=True)
@@ -389,6 +396,38 @@ class UpdateTests(unittest.TestCase):
         launch.assert_called_once()
         self.assertTrue((self.base / 'restart_update.bat').exists())
         self.assertEqual((self.base / 'lib' / 'Qt6Core.dll').read_bytes(), b'old')
+
+    def test_download_keeps_existing_zip_on_mismatch(self):
+        target = self.base / 'update.zip'
+        target.write_bytes(b'old')
+        response = Mock(status_code=200, headers={'Content-Length': '3'})
+        response.iter_content.return_value = (b'bad',)
+        namespace['requests'].get.return_value = nullcontext(response)
+        self.updater.update_status = Mock()
+        with self.assertRaisesRegex(RuntimeError, 'SHA-256'):
+            self.updater.download_file(ASSET_URL, target, ASSET_DIGEST)
+        self.assertEqual(target.read_bytes(), b'old')
+        self.assertEqual(list(self.base.glob('*.part')), [])
+        self.assertEqual(self.updater.update_status.call_args.args[1], 50)
+
+    def test_download_follows_github_asset_redirect(self):
+        target = self.base / 'update.zip'
+        payload = b'zip payload'
+        asset_host = 'https://release-assets.githubusercontent.com/asset'
+        redirect = Mock(status_code=302, headers={'Location': asset_host})
+        response = Mock(status_code=200, headers={'Content-Length': str(len(payload))})
+        response.iter_content.return_value = (payload,)
+        get = namespace['requests'].get
+        get.side_effect = [nullcontext(redirect), nullcontext(response)]
+        self.updater.update_status = Mock()
+
+        self.updater.download_file(
+            ASSET_URL, target, f'sha256:{hashlib.sha256(payload).hexdigest()}',
+        )
+
+        self.assertEqual(target.read_bytes(), payload)
+        self.assertEqual([call.args[0] for call in get.call_args_list], [ASSET_URL, asset_host])
+        self.assertTrue(all(call.kwargs['allow_redirects'] is False for call in get.call_args_list))
 
     def test_wrong_digest_prevents_extraction_and_keeps_running_app(self):
         result, launch = self.run_update_with_archive(bad_digest=True)

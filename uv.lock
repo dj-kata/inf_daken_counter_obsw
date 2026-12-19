@@ -536,7 +536,7 @@ dependencies = [
     { name = "pillow" },
     { name = "pyside6" },
     { name = "spoutgl", marker = "sys_platform == 'win32'" },
-    { name = "stream-helper-core" },
+    { name = "stream-helper-core", extra = ["updates"] },
     { name = "websockets" },
 ]
 
@@ -555,7 +555,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=12.1.0" },
     { name = "pyside6", specifier = ">=6.10.2" },
     { name = "spoutgl", marker = "sys_platform == 'win32'", specifier = ">=0.1.1" },
-    { name = "stream-helper-core", url = "https://github.com/dj-kata/stream_helper_core/archive/f1e084e6911f9c7b59683211325edd52e08f62c5.tar.gz" },
+    { name = "stream-helper-core", extras = ["updates"], url = "https://github.com/dj-kata/stream_helper_core/archive/f1e084e6911f9c7b59683211325edd52e08f62c5.tar.gz" },
     { name = "websockets", specifier = ">=16.0" },
 ]
 
@@ -3790,6 +3790,12 @@ name = "stream-helper-core"
 version = "0.3.0"
 source = { url = "https://github.com/dj-kata/stream_helper_core/archive/f1e084e6911f9c7b59683211325edd52e08f62c5.tar.gz" }
 sdist = { hash = "sha256:196d578cea0e71a27b311464abd90ab8f80eb795011c097fd4646f449ee85645" }
+
+[package.optional-dependencies]
+updates = [
+    { name = "packaging" },
+    { name = "requests" },
+]
 
 [package.metadata]
 requires-dist = [
