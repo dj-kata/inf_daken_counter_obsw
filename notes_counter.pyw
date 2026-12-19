@@ -719,6 +719,7 @@ class MainWindow(MainWindowUI):
         server = self.result_database.ws_server
         future = server.begin_account_switch() if server else None
         self._switching_account = True
+        self.rival_manager.prepare_switch()
         self._bpim2_retries.clear()
         self._bpim2_requests.clear()
         self.setEnabled(False)
@@ -2023,6 +2024,7 @@ class MainWindow(MainWindowUI):
                 event.ignore()
                 return
         self._closing = True
+        self.rival_manager.shutdown()
         self._bpim2_retries.clear()
         self._bpim2_requests.clear()
         event.ignore()

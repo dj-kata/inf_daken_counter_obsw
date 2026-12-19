@@ -16,21 +16,35 @@ class AppShutdownTests(unittest.TestCase):
             for node in tree.body
             if isinstance(node, ast.ClassDef) and node.name == "MainWindow"
         )
-        method = next(
+        methods = [
             node
             for node in window.body
-            if isinstance(node, ast.FunctionDef) and node.name == "_finish_shutdown"
-        )
-        namespace = {"logger": Mock()}
+            if isinstance(node, ast.FunctionDef) and node.name in ("_finish_shutdown", "closeEvent")
+        ]
+        cls.message_box = Mock()
+        namespace = {"logger": Mock(), "QMessageBox": cls.message_box, "QTimer": Mock()}
         exec(
             compile(
-                ast.Module(body=[method], type_ignores=[]),
+                ast.Module(body=methods, type_ignores=[]),
                 "notes_counter.pyw",
                 "exec",
             ),
             namespace,
         )
         cls.finish_shutdown = staticmethod(namespace["_finish_shutdown"])
+        cls.close_event = staticmethod(namespace["closeEvent"])
+
+    def test_cancel_fetch_only_after_close_confirmed(self):
+        window = Mock(_active_imports=False, _switching_account=False, _official_csv_worker=None,
+                      _shutdown_complete=False, _closing=False, _pending_saves=True)
+        self.message_box.Yes, self.message_box.No = 1, 2
+        self.message_box.question.side_effect = [2, 1]
+        self.close_event(window, Mock())
+        window.rival_manager.shutdown.assert_not_called()
+        self.assertFalse(window._closing)
+        window._finish_shutdown.side_effect = lambda: window.rival_manager.shutdown.assert_called_once()
+        self.close_event(window, Mock())
+        window._finish_shutdown.assert_called_once()
 
     def test_capture_is_stopped_before_dependencies_and_completion(self):
         window = SimpleNamespace(
