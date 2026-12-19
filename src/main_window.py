@@ -20,7 +20,7 @@ import sys, os
 from src.classes import detect_mode
 from src.logger import get_logger
 from src.funcs import load_ui_text
-from src.network_info import get_mobile_score_url
+from src.network_info import MobileScoreDiscovery
 from src.score_viewer import ScoreViewer
 from src.html_catalog import HtmlCatalogWindow
 from src.theme import semantic_text_color
@@ -77,6 +77,7 @@ class MainWindowUI(QMainWindow):
         self.result_count_label = None
         self.last_song_label = None
         self.mobile_score_url_label = None
+        self._mobile_score_discovery = MobileScoreDiscovery()
         self.account_label = None
         self.account_menu = None
         self.save_image_button = None
@@ -401,8 +402,9 @@ class MainWindowUI(QMainWindow):
 
     def update_display(self):
         """表示更新"""
-        # ゲーム画面取得状態
         try:
+            self._refresh_mobile_score_url()
+            # ゲーム画面取得状態
             full_status_msg, is_connected = self.obs_manager.get_status()
             status_msg = self.obs_manager.compact_status_message(full_status_msg)
             self.obs_status_label.setText(status_msg)
@@ -417,9 +419,6 @@ class MainWindowUI(QMainWindow):
                 self.obs_status_label.setStyleSheet(
                     f"color: {semantic_text_color('error')}; font-weight: bold;"
                 )
-
-            if self.mobile_score_url_label is not None:
-                self.mobile_score_url_label.setText(self._mobile_score_url_text())
 
             # モード表示
             mode_names = {
@@ -447,13 +446,20 @@ class MainWindowUI(QMainWindow):
             import traceback
             logger.debug(traceback.format_exc())
 
-    def _mobile_score_url_text(self) -> str:
-        if not bool(getattr(self.config, "mobile_score_server_enabled", False)):
-            return self.ui.main.mobile_score_url_disabled
+    def _refresh_mobile_score_url(self):
+        label = self.mobile_score_url_label
+        if label is not None:
+            text = self._mobile_score_url_text()
+            if label.text() != text:
+                label.setText(text)
 
+    def _mobile_score_url_text(self) -> str:
+        enabled = bool(getattr(self.config, "mobile_score_server_enabled", False))
         port = getattr(self.config, "mobile_score_server_port", 8787)
         interface_name = getattr(self.config, "mobile_score_server_interface", "")
-        url = get_mobile_score_url(port, interface_name)
+        url = self._mobile_score_discovery.poll(enabled, port, interface_name)
+        if not enabled:
+            return self.ui.main.mobile_score_url_disabled
         if not url:
             return self.ui.main.mobile_score_url_unavailable
         escaped_url = escape(url, quote=True)
