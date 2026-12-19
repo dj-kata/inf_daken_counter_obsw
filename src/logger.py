@@ -27,7 +27,9 @@ def get_logger(name=None):
         # nameが指定されていない場合はメインスクリプト名を使用
         main_file = os.path.splitext(os.path.basename(sys.argv[0]))[0]
         log_file = os.path.join(LOG_DIR, f"{main_file}.log")
-        logger_name = "app_logger"
+        # get_logger("notes_counter") と同じハンドラを使う。Windowsでは
+        # 同じログを別ハンドラで開くとローテーション時にリネームできない。
+        logger_name = main_file or "app_logger"
     else:
         # モジュール名からファイル名を生成
         # 例: 'src.result' -> 'result'
