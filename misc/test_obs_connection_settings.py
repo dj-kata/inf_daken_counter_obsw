@@ -193,6 +193,37 @@ class OBSConnectionSettingsTests(unittest.TestCase):
         self.assertIn('Spout:', compact_status)
         self.assertIn('OBS制御:', compact_status)
 
+    def test_settings_save_does_not_start_a_second_connection_during_retry(self):
+        entered = threading.Event()
+        release = threading.Event()
+        first = Mock()
+        second = Mock()
+        def build_client(*args, **kwargs):
+            if threading.current_thread() is threading.main_thread():
+                return second
+            entered.set()
+            if not release.wait(3):
+                raise AssertionError("test did not release the reconnect")
+            return first
+
+        with patch.object(self.module, 'OBSWS_AVAILABLE', True), \
+                patch.object(self.module, 'ReqClient', side_effect=build_client) as request:
+            self.manager.start_monitor()
+            try:
+                self.assertTrue(entered.wait(3))
+                self.config.voice_output_device = 'changed-device'
+                # The settings-save path calls connect() again while disconnected.
+                self.assertFalse(self.manager.is_connected)
+                connected = self.manager.connect()
+                self.assertEqual(request.call_count, 1)
+                self.assertFalse(connected)
+                self.assertFalse(self.manager.disconnect(timeout=0))
+            finally:
+                self.manager.stop_event.set()
+                release.set()
+                self.assertTrue(self.manager.stop_monitor(timeout=3))
+            self.assertTrue(self.manager.disconnect(timeout=0))
+
     def test_stop_monitor_interrupts_reconnect_wait(self):
         self.manager.monitor_running = True
         self.manager.stop_event.clear()

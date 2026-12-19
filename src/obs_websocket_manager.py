@@ -185,6 +185,12 @@ class OBSWebSocketManager(QObject):
             self._emit_status(capture_mode, False)
             return False
 
+        # An active monitor already owns automatic reconnects. Settings saves
+        # (including audio-only changes) must not replace its client mid-attempt.
+        if (not force and self.auto_reconnect and self.monitor_running
+                and self.monitor_thread is not None and self.monitor_thread.is_alive()):
+            return self.is_connected
+
         if not OBSWS_AVAILABLE:
             self._emit_status("obsws_python がインストールされていません", False)
             return False
