@@ -121,6 +121,7 @@ build_exe_options = {
         "stream_helper_core.loopback_http",
         "stream_helper_core.http_response",
         "stream_helper_core.github_update",
+        "stream_helper_core.websocket",
         "src.result",
         "src.database_sqlite",
         "src.result_database",
@@ -140,6 +141,8 @@ build_exe_options = {
         "stream_helper_core.voice_audio",
         "stream_helper_core.logging_utils",
         "src.mobile_http_server",
+        "src.developer_api_state",
+        "src.developer_api_transport",
         "src.game_overlay",
         "src.webengine_runtime",
         # ctypes関連（Windows APIアクセスに必要）

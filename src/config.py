@@ -87,6 +87,8 @@ class Config:
         self.websocket_data_port = 8767
         # OBSテンプレート配信用HTTPポート
         self.obs_template_port = 8768
+        self.enable_developer_api = False
+        self.developer_api_port = 8769
 
         # スマホ向けHTTPスコア閲覧サーバ
         self.mobile_score_server_enabled = False
@@ -230,6 +232,11 @@ class Config:
                     # WebSocketポート設定
                     self.websocket_data_port = config_data.get('websocket_data_port', 8767)
                     self.obs_template_port = config_data.get('obs_template_port', 8768)
+                    self.enable_developer_api = config_data.get('enable_developer_api') is True
+                    api_port = config_data.get('developer_api_port')
+                    self.developer_api_port = (
+                        api_port if type(api_port) is int and 1 <= api_port <= 65535 else 8769
+                    )
                     self.mobile_score_server_enabled = config_data.get('mobile_score_server_enabled', False)
                     self.mobile_score_server_host = config_data.get('mobile_score_server_host', '0.0.0.0')
                     self.mobile_score_server_port = config_data.get('mobile_score_server_port', 8787)
@@ -343,6 +350,8 @@ class Config:
             "image_save_path": self.image_save_path,
             "websocket_data_port": self.websocket_data_port,
             "obs_template_port": self.obs_template_port,
+            "enable_developer_api": self.enable_developer_api,
+            "developer_api_port": self.developer_api_port,
             "mobile_score_server_enabled": self.mobile_score_server_enabled,
             "mobile_score_server_host": self.mobile_score_server_host,
             "mobile_score_server_port": self.mobile_score_server_port,
