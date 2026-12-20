@@ -3,6 +3,7 @@
 import unittest
 
 from PIL import Image, ImageDraw
+from stream_helper_core import image_draw
 
 from src.classes import average_release, clear_lamp, difficulty, play_style, unofficial_difficulty
 from src.result_stats_writer import ResultStatsWriter
@@ -19,6 +20,11 @@ class ResultStatsWriterReleaseGraphTests(unittest.TestCase):
             other_counts_cumulative=[0, 2, 5, 6, 10],
             release_sample_counts=[9, 14, 0, 13],
         )
+
+    def test_writer_uses_the_four_installed_helpers_directly(self):
+        for name in ("load_font", "truncate_text", "draw_rounded_rectangle", "draw_text_with_glow"):
+            with self.subTest(name=name):
+                self.assertIs(getattr(self.writer, "_" + name), getattr(image_draw, name))
 
     def test_converts_cumulative_counts_to_interval_counts(self):
         data = self.writer._release_graph_data(self.release)
