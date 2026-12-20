@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QLabel
 from src.config import Config
 from src.main_window import ElidedLabel, MainWindowUI, detect_mode
 from src.network_info import MobileScoreDiscovery, NetworkInterface
+from misc.test_mobile_score_discovery import DiscoveryWorkerTests
 from src.result_database import ResultDatabase
 
 
@@ -43,7 +44,7 @@ class ElidedLabelTests(unittest.TestCase):
         self.assertEqual(label.toolTip(), "")
 
 
-class MobileScorePortLabelTests(unittest.TestCase):
+class MobileScorePortLabelTests(DiscoveryWorkerTests):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
@@ -91,10 +92,8 @@ class MobileScorePortLabelTests(unittest.TestCase):
                 window, discovery = self.make_window(value)
                 self.assertEqual(ResultDatabase._mobile_config_signature(window), (True, "0.0.0.0", expected))
                 window._refresh_mobile_score_url()
-                self.assertIsNotNone(discovery._job)
-                worker = discovery._job[1]
-                worker.join(2)
-                self.assertFalse(worker.is_alive())
+                self.assertTrue(self.workers)
+                self.finish_job()
                 window.update_display()
                 self.assert_regular_labels_refresh(window)
                 self.assertIn(f'href="http://192.168.1.2:{expected}/"', window.mobile_score_url_label.text())
