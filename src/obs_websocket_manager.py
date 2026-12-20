@@ -772,33 +772,3 @@ class OBSWebSocketManager(QObject):
                     if y['sourceName'] == target:
                         ret = x['sourceName'], y['sceneItemId']
         return ret
-    
-# メイン関数（テスト用）
-if __name__ == "__main__":
-    # テスト用のダミー設定
-    class DummyConfig:
-        def __init__(self):
-            self.websocket_host = "localhost"
-            self.websocket_port = 4455
-            self.websocket_password = ""
-            self.enable_register_conditions = True
-    
-    # テスト用のダミーOBSマネージャー
-    class DummyOBSManager:
-        def __init__(self):
-            self.is_connected = False
-        
-        def get_scene_list(self):
-            return None
-        
-        def send_command(self, command, **kwargs):
-            return None
-    
-    root = tk.Tk()
-    root.withdraw()  # メインウィンドウを非表示
-    
-    config = DummyConfig()
-    obs_manager = DummyOBSManager()
-    control_window = OBSControlWindow(root, obs_manager, config)
-    
-    root.mainloop()

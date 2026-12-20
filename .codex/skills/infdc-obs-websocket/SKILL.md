@@ -10,8 +10,8 @@ Use this skill for work involving OBS connection state, scene/source selection, 
 ## Core Files
 
 - `src/obs_websocket_manager.py`: OBS WebSocket connection lifecycle and OBS API calls.
-- `src/obs_dialog.py`: OBS settings and scene/source selection UI.
-- `src/obs_control.py`: higher-level OBS actions.
+- `src/obs_dialog.py`: current PySide6 OBS settings UI.
+- `notes_counter.pyw` (`execute_obs_triggers`): applies the configured OBS actions in order.
 - `src/websocket_server.py`: local browser-source data broadcasting.
 - `src/config.py` and `src/config_dialog.py`: OBS-related settings may be persisted or exposed in the settings UI.
 
