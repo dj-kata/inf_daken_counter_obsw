@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QTableWidget,
                                QTableWidgetItem, QPushButton, QLabel, QComboBox,
                                QGroupBox, QHeaderView, QMessageBox, QFormLayout,
                                QLineEdit, QSpinBox, QCheckBox)
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Slot
 from PySide6.QtGui import QColor
 from src.logger import get_logger
 from src.funcs import load_ui_text
@@ -29,11 +29,13 @@ class OBSControlDialog(QDialog):
         self.ui:UIText = load_ui_text(config)
         self.set_defines()
         self.obs_manager = obs_manager
+        self._manual_reconnect_pending = False
         
         self.setWindowTitle(self.ui.window.obs_title)
         self.setMinimumSize(900, 700)
         
         self.init_ui()
+        self.obs_manager.manual_reconnect_finished.connect(self._on_manual_reconnect_finished)
         self.load_settings()
         
         # OBSのシーン一覧を取得
@@ -639,21 +641,27 @@ class OBSControlDialog(QDialog):
             self.add_table_row(timing_name, action_name, scene_text, source_text, setting)
     
     def reconnect_obs(self):
-        """OBSに再接続"""
-        try:
-            self._apply_websocket_settings()
-            self.obs_manager.disconnect()
-            # 初回の制御ルール登録前でも、明示的な再接続ではOBSへ接続する。
-            success = self.obs_manager.connect(force=True)
-            if success:
-                self.update_scene_list()
-                QMessageBox.information(self, self.ui.message.success, self.ui.message.reconnected_to_obs)
-            else:
-                QMessageBox.warning(self, self.ui.message.error_title, self.ui.message.failed_reconnection_to_obs)
-        except Exception as e:
-            logger.error(f"OBS再接続エラー: {e}")
-            QMessageBox.warning(self, self.ui.message.error_title, self.ui.message.failed_reconnection_to_obs_with_error.format(e))
-    
+        """監視スレッドに手動再接続を依頼する。"""
+        self._apply_websocket_settings()
+        self._manual_reconnect_pending = True
+        self.reconnect_button.setEnabled(False)
+        if not self.obs_manager.request_reconnect():
+            self._on_manual_reconnect_finished(False)
+
+    @Slot(bool)
+    def _on_manual_reconnect_finished(self, success):
+        if not self._manual_reconnect_pending:
+            return
+        self._manual_reconnect_pending = False
+        self.reconnect_button.setEnabled(True)
+        if not self.isVisible():
+            return
+        if success:
+            self.update_scene_list()
+            QMessageBox.information(self, self.ui.message.success, self.ui.message.reconnected_to_obs)
+        else:
+            QMessageBox.warning(self, self.ui.message.error_title, self.ui.message.failed_reconnection_to_obs)
+
     def clear_monitor_source(self):
         """監視対象ソースをクリア"""
         if not self._uses_obs_capture():
@@ -678,21 +686,20 @@ class OBSControlDialog(QDialog):
             logger.info("監視対象ソースをクリアしました")
             QMessageBox.information(self, self.ui.message.completed_title, self.ui.message.target_source_removed)
     
-    def _apply_websocket_settings(self):
+    def _apply_websocket_settings(self, scene_collection=None):
         """画面上のWebSocket設定を現在の設定オブジェクトへ反映。"""
-        self.config.obs_websocket_enabled = self.obs_websocket_enabled_check.isChecked()
-        self.config.websocket_host = self.websocket_host_edit.text()
-        self.config.websocket_port = self.websocket_port_spin.value()
-        self.config.websocket_password = self.websocket_password_edit.text()
+        self.obs_manager.set_connection_settings(
+            self.config,
+            enabled=self.obs_websocket_enabled_check.isChecked(),
+            host=self.websocket_host_edit.text(),
+            port=self.websocket_port_spin.value(),
+            password=self.websocket_password_edit.text(),
+            scene_collection=scene_collection,
+        )
 
     def accept(self):
         """OKボタン"""
-        # WebSocket設定を保存
-        self._apply_websocket_settings()
-
-        # シーンコレクション設定を保存
-        selected_collection = self.scene_collection_combo.currentData()
-        self.config.obs_scene_collection = selected_collection if selected_collection else ""
+        self._apply_websocket_settings(scene_collection=self.scene_collection_combo.currentData() or "")
 
         self.config.save_config()
         logger.info("OBS制御設定を保存しました")
