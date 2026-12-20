@@ -86,6 +86,30 @@ class MobileResponseTests(unittest.TestCase):
                     (404, "application/json; charset=utf-8", None, f'{{"error": "{message}"}}'.encode()),
                 )
 
+    def test_disconnect_during_normal_or_stopping_response(self):
+        handler_type = self.server._make_handler()
+        for error in (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            with self.subTest(error=error.__name__):
+                handler = handler_type.__new__(handler_type)
+                handler.path = "/api/folders"
+                handler.send_response = Mock()
+                handler.send_header = Mock()
+                handler.end_headers = Mock()
+                handler.wfile = Mock()
+                handler.wfile.write.side_effect = error
+
+                self.server._stopping.clear()
+                handler.do_GET()
+                handler.send_response.assert_called_once_with(200)
+                handler.wfile.write.assert_called_once()
+
+                handler.send_response.reset_mock()
+                handler.wfile.write.reset_mock()
+                self.server._stopping.set()
+                handler.do_GET()
+                handler.send_response.assert_called_once_with(503)
+                handler.wfile.write.assert_called_once()
+
     def test_errors_and_server_restart(self):
         self.assertEqual(
             self.request("/api/folders/history?limit=invalid"),
