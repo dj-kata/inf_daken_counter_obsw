@@ -10,6 +10,7 @@ from unittest.mock import Mock
 
 from src import performance as perf
 from src.classes import detect_mode, play_style, difficulty
+from src.developer_api_state import RESULT_RESUME_SECONDS
 
 
 def window_method(name):

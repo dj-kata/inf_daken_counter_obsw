@@ -45,6 +45,7 @@ except ImportError:
 
 from src.config import Config
 from src.classes import detect_mode, play_style, difficulty, clear_lamp
+from src.developer_api_state import RESULT_RESUME_SECONDS
 from src.funcs import *
 from src.obs_websocket_manager import OBSWebSocketManager
 from src.songinfo import SongDatabase, download_latest_songinfo
@@ -753,7 +754,9 @@ class MainWindow(MainWindowUI):
         if target is None:
             return
 
-        self.__dict__.pop("_result_save_seen_at", None)
+        self.__dict__.pop("_result_save_until", None)
+        if self.__dict__.pop("_result_saved_in_init", False):
+            self._set_result_screen_handled(False)
         if self.score_viewer is not None:
             self.score_viewer.close()
             self.score_viewer = None
@@ -1277,7 +1280,7 @@ class MainWindow(MainWindowUI):
             perf.finish("timer.interval", self._previous_tick)
             self._previous_tick = perf.start()
             if not self.obs_manager.is_capture_ready():
-                self.__dict__.pop("_result_save_seen_at", None)
+                self.__dict__.pop("_result_save_until", None)
                 if api:
                     api.frame(False)
                 return
@@ -1289,7 +1292,7 @@ class MainWindow(MainWindowUI):
                 self.obs_manager.screenshot()
                 sample = None
             if self.obs_manager.screen is None:
-                self.__dict__.pop("_result_save_seen_at", None)
+                self.__dict__.pop("_result_save_until", None)
                 if api:
                     api.frame(False)
                 return
@@ -1390,11 +1393,33 @@ class MainWindow(MainWindowUI):
             self._last_import = None
             self.schedule_select_bpim2_fetch(None, None, None)
         
+        # Use one monotonic timestamp for each result/init edge, including
+        # the deadline evaluated by both the save guard and the developer API.
+        result_transition_at = None
+        resume_pending_result = False
+        if old_mode == detect_mode.result and new_mode == detect_mode.init:
+            result_transition_at = time.monotonic()
+            pending_until = self.__dict__.pop("_result_save_until", None)
+            if pending_until is not None and result_transition_at <= pending_until:
+                self._result_save_until = result_transition_at + RESULT_RESUME_SECONDS
+        elif old_mode == detect_mode.init and new_mode == detect_mode.result:
+            result_transition_at = time.monotonic()
+            pending_until = self.__dict__.pop("_result_save_until", None)
+            resume_pending_result = pending_until is not None and result_transition_at <= pending_until
+            if self.__dict__.pop("_result_saved_in_init", False) and not resume_pending_result:
+                # A retry saved the old result. Do not suppress a possibly
+                # different screen merely because the old row was saved.
+                self._set_result_screen_handled(False)
+        elif new_mode != detect_mode.init:
+            self.__dict__.pop("_result_save_until", None)
+            self.__dict__.pop("_result_saved_in_init", None)
+
         api = self.__dict__.get("_developer_api_state")
         if api:
             api.transition(new_mode.name, getattr(self.last_play_mode, "name", None),
                            self._play_sequence + (new_mode == detect_mode.play),
-                           result_handled=new_mode == detect_mode.result and self._result_screen_handled)
+                           result_handled=new_mode == detect_mode.result and self._result_screen_handled,
+                           result_transition_at=result_transition_at)
 
         # OBS制御トリガーの実行
         trigger_map = {
@@ -1457,14 +1482,10 @@ class MainWindow(MainWindowUI):
 
         if trigger == 'result_start': # リザルト画面の先頭で実行
             self.result_pre = None # 1つ前の認識結果
-            last_pending = self.__dict__.pop("_result_save_seen_at", None)
-            # A short classification miss is not a new save: preserve the
-            # original timestamp so the pending/saved guard still matches.
-            if not (old_mode == detect_mode.init and last_pending is not None
-                    and time.monotonic() - last_pending <= 1.0):
+            # Preserve the original timestamp so the save guard still
+            # matches within the deadline set on entering init.
+            if not resume_pending_result:
                 self.result_timestamp = int(datetime.datetime.now().timestamp())
-        elif new_mode != detect_mode.init:
-            self.__dict__.pop("_result_save_seen_at", None)
 
         # Enable the Spout callback before synchronous OBS scene operations.
         self.current_mode = new_mode
@@ -1984,7 +2005,7 @@ class MainWindow(MainWindowUI):
                 detail is not None and row.timestamp == self.result_timestamp
                 for row, detail in self._pending_saves.values()
             ):
-                self._result_save_seen_at = time.monotonic()
+                self._result_save_until = time.monotonic() + RESULT_RESUME_SECONDS
                 return False
 
             detailed_result = self.screen_reader.read_result_screen()
@@ -2032,7 +2053,7 @@ class MainWindow(MainWindowUI):
             self._pending_saves[key] = (result, detail)
             if (detail is not None and self.current_mode == detect_mode.result
                     and result.timestamp == self.result_timestamp):
-                self._result_save_seen_at = time.monotonic()
+                self._result_save_until = time.monotonic() + RESULT_RESUME_SECONDS
             self._retry_action.setVisible(True)
             self.statusBar().showMessage("記録が未保存です。メニューから再試行できます")
             if attempt < 2:
@@ -2054,9 +2075,12 @@ class MainWindow(MainWindowUI):
             return
         same_result = detail is not None and result.timestamp == self.result_timestamp
         current = same_result and self.current_mode == detect_mode.result
-        last_pending = self.__dict__.get("_result_save_seen_at")
-        if current or (same_result and self.current_mode == detect_mode.init and last_pending is not None
-                       and time.monotonic() - last_pending <= 1.0):
+        pending_until = self.__dict__.get("_result_save_until")
+        if current:
+            self._set_result_screen_handled(True)
+        elif (same_result and self.current_mode == detect_mode.init and pending_until is not None
+              and time.monotonic() <= pending_until):
+            self._result_saved_in_init = True
             self._set_result_screen_handled(True)
         if status != "saved":
             return

@@ -179,7 +179,7 @@ class DeveloperApiState:
         self._emit_play(ordered=True)
 
     @_guard
-    def transition(self, mode, layout, play_sequence, *, result_handled=False):
+    def transition(self, mode, layout, play_sequence, *, result_handled=False, result_transition_at=None):
         layout = layout if mode == "play" else None
         old = self.mode
         if mode == old:
@@ -208,8 +208,11 @@ class DeveloperApiState:
                 self._awaiting_result = (self._play_id, self._play_music, monotonic())
             self._emit_play(ordered=True)
         if old == "result":
-            self._result_resume = ((self._result_context, monotonic())
-                                   if mode == "init" and self._result_context is not None else None)
+            if mode == "init" and self._result_context is not None:
+                now = monotonic() if result_transition_at is None else result_transition_at
+                self._result_resume = (self._result_context, now + RESULT_RESUME_SECONDS)
+            else:
+                self._result_resume = None
             self._result_context = None
             self._result_has_state = False
             self._emit("result", _outcome("inactive"), ordered=True)
@@ -227,11 +230,11 @@ class DeveloperApiState:
             self._selection = None
             self._emit("select", {"music": None}, ordered=True)
         if mode == "result":
-            now = monotonic()
+            now = monotonic() if result_transition_at is None else result_transition_at
             resume = self._result_resume
             waiting = self._awaiting_result
             self._awaiting_result = self._play_candidate = self._prior_result = self._result_resume = None
-            if resume and now - resume[1] <= RESULT_RESUME_SECONDS:
+            if resume and now <= resume[1]:
                 self._result_context = context = resume[0]
                 if context.confirmed is not None:
                     self._prior_result = context.confirmed["music"]

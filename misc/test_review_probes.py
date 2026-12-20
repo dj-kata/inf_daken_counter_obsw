@@ -416,6 +416,102 @@ class ReviewProbes(unittest.TestCase):
     def test_result_retry_succeeds_while_init(self):
         self._check_result_retry(api_enabled=False, offset=800, succeeds_in_init=True)
 
+    def _check_result_resume_limit(self, gap_ms, *, enabled=True, fail_first_retry=False, capture_lost_at=None):
+        w, sink, tick = self._retry_result_fixture(enabled)
+        original = sink.last("play")["play_id"]
+        tick(0)
+        with patch.object(self.db.database, "insert_result", side_effect=OSError("first save")):
+            tick(100)
+        original_timestamp = w.result_timestamp
+        delay, retry = gui.QTimer.singleShot.call_args.args
+        self.assertEqual(delay, 1000)
+        self.assertEqual(len(w._pending_saves), 1)
+        resume = 200 + gap_ms
+
+        def run_callback(ms, callback):
+            gui.time.monotonic.return_value = 10 + ms / 1000
+            with patch("src.developer_api_state.monotonic", return_value=10 + ms / 1000):
+                callback()
+
+        timeline = {ms: detect_mode.init for ms in range(200, resume, 100)}
+        timeline.update({resume: detect_mode.result, resume + 100: detect_mode.result,
+                         resume + 200: detect_mode.result})
+        if fail_first_retry:
+            timeline.update({ms: detect_mode.result for ms in range(resume + 300, 3120, 100)})
+        timeline[1120] = None  # Timer fires 20 ms after its scheduled time.
+        if capture_lost_at is not None:
+            timeline[capture_lost_at] = detect_mode.init
+        transition_clock_reads = []
+        for ms, mode in sorted(timeline.items()):
+            if mode is None:
+                if fail_first_retry:
+                    with patch.object(self.db.database, "insert_result", side_effect=OSError("first retry")):
+                        run_callback(ms, retry)
+                    self.assertEqual(len(w._pending_saves), 1)
+                else:
+                    run_callback(ms, retry)
+            else:
+                w.obs_manager.is_capture_ready.return_value = ms != capture_lost_at
+                last = gui.time.monotonic.call_count
+                tick(ms, mode)
+                if ms in (200, resume) and enabled and gap_ms == 1000:
+                    # Exactly one app clock read is enough to drive both transitions.
+                    transition_clock_reads.append(gui.time.monotonic.call_count - last)
+
+        if fail_first_retry:
+            self.assertEqual(len(w._pending_saves), 1)
+            self.assertEqual(self._result_count(), 0)
+            delay, second_retry = gui.QTimer.singleShot.call_args.args
+            self.assertEqual(delay, 2000)
+            run_callback(3120, second_retry)
+            tick(3220)
+
+        self.assertFalse(w._pending_saves)
+        inside = gap_ms <= 1000 and capture_lost_at is None
+        result_count = self._result_count()
+        self.assertEqual(result_count, 1 if inside else 2)
+        self.assertEqual(sum(r.detect_mode == detect_mode.play for r in self.db.results), 1)
+        if inside:
+            self.assertEqual(w.result_timestamp, original_timestamp)
+        if enabled:
+            confirms = self._confirmations(sink)
+            keys = {(m["session_id"], m["data"]["confirmation_sequence"]) for m, _ in confirms}
+            # A delayed event followed by a restored snapshot is still one
+            # confirmation: the two envelopes have the same confirmation ID.
+            self.assertEqual(len(keys), 1 if inside else 2)
+            self.assertEqual({m["play_id"] for m, _ in confirms}, {original} if inside else {original, None})
+            if not inside:
+                self.assertEqual([opts["event_only"] for _, opts in confirms], [True, False])
+            elif not fail_first_retry:
+                self.assertEqual([opts["event_only"] for _, opts in confirms], [True, False])
+                self.assertEqual(confirms[0][0]["data"], confirms[1][0]["data"])
+        if transition_clock_reads:
+            self.assertEqual(transition_clock_reads, [1, 1])
+
+    def test_retry_while_init_near_resume_limit(self):
+        self._check_result_resume_limit(950)
+
+    def test_retry_while_init_near_resume_limit_with_api_off(self):
+        self._check_result_resume_limit(950, enabled=False)
+
+    def test_retry_while_init_just_before_resume_limit(self):
+        self._check_result_resume_limit(990)
+
+    def test_retry_while_init_at_resume_limit(self):
+        self._check_result_resume_limit(1000)
+
+    def test_retry_while_init_just_after_resume_limit(self):
+        self._check_result_resume_limit(1001)
+
+    def test_retry_while_init_failure_then_second_retry_saves_original(self):
+        self._check_result_resume_limit(950, fail_first_retry=True)
+
+    def test_retry_while_init_cannot_resume_across_capture_loss(self):
+        self._check_result_resume_limit(950, capture_lost_at=500)
+
+    def test_retry_while_init_capture_loss_after_success_invalidates_guard(self):
+        self._check_result_resume_limit(950, capture_lost_at=1130)
+
     def test_same_score_for_next_play_is_distinct_from_late_retry(self):
         w, sink, tick = self._retry_result_fixture(True)
         one = sink.last("play")["play_id"]
