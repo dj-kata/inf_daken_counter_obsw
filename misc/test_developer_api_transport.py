@@ -60,6 +60,50 @@ class DeveloperApiTransportTests(unittest.IsolatedAsyncioTestCase):
         async with connect(target) as ws:
             self.assertEqual(await receive(ws), snapshot)
 
+    async def test_duplicate_result_save_does_not_change_live_or_snapshot_confirmation(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from types import SimpleNamespace
+        from misc.developer_api_client import View
+        from misc.test_developer_api_state import chart
+        from src.developer_api_state import DeveloperApiState
+
+        state = DeveloperApiState(None)
+        server = state.transport = await self.new(state.initial())
+        url = self.url(server, "/api/v1?topics=result")
+        detail = SimpleNamespace(songinfo=None, level=10)
+        original, duplicate = chart("First"), chart("Late")
+        async with connect(url, proxy=None) as peer:
+            await receive(peer)
+            state.transition("play", "sp_1p_l_new", 1)
+            state.transition("result", None, 1)
+            pending = await receive(peer)
+            state.track_result(duplicate)
+            state.transition("init", None, 1)
+            inactive = await receive(peer)
+            self.assertEqual(inactive["data"]["status"], "inactive")
+            state.transition("result", None, 1)
+            self.assertEqual((await receive(peer))["play_id"], pending["play_id"])
+            state.track_result(original)
+            state.result_status(original, detail, "saved")
+            confirmed = await receive(peer)
+            self.assertEqual(confirmed["data"]["status"], "confirmed")
+            state.result_status(duplicate, detail, "saved")
+            await peer.send('{"type":"request_snapshot"}')
+            snapshot = await receive(peer)
+            self.assertEqual(snapshot, confirmed)
+        async with connect(url, proxy=None) as fresh:
+            reconnect = await receive(fresh)
+            self.assertEqual(reconnect, confirmed)
+        view, out = View(), StringIO()
+        with redirect_stdout(out):
+            seen = set()
+            for message in (pending, inactive, confirmed, snapshot):
+                view.update(message, seen)
+            view.update(reconnect, set())
+        self.assertEqual(len(view.confirmations), 1)
+        self.assertEqual(out.getvalue().count("confirmed snapshot "), 1)
+
     async def test_bad_origin_targets_and_requests(self):
         server = await self.new([('screen', sample('screen'))])
         for origin in ('null', 'https://external.example', 'http://127.0.0.1'):

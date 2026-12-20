@@ -305,12 +305,14 @@ class DeveloperApiState:
 
     @_guard
     def result_status(self, row, detail, status):
-        if detail is None:
-            return
         tracked = self._records.pop(id(row), None)
-        if tracked is None or status != "saved":
+        if tracked is None or detail is None or status != "saved":
             return
         _, context = tracked
+        # Re-entering the same result can leave more than one tracked row.
+        # Keep the original confirmation even when another row saves later.
+        if context.confirmed is not None:
+            return
         play_id, provisional = context.play_id, context.provisional
         music = _music(row, detail.songinfo, "result", detail.level)
         current = context is self._result_context
