@@ -121,7 +121,6 @@ build_exe_options = {
         "stream_helper_core.loopback_http",
         "stream_helper_core.http_response",
         "stream_helper_core.github_update",
-        "src.obs_control",
         "src.result",
         "src.database_sqlite",
         "src.result_database",

@@ -1373,14 +1373,11 @@ class MainWindow(MainWindowUI):
         """指定されたトリガーのOBS制御を実行"""
         # logger.debug(f"OBSトリガー実行: {trigger}")
         try:
-            # OBS制御ウィンドウが作成されていなくても設定は実行できるよう、
-            # 直接設定データを読み込んで実行
-            from src.obs_control import OBSControlData
-            
-            control_data = OBSControlData()
-            control_data.set_config(self.config)
-            settings = control_data.get_settings_by_trigger(trigger)
-            
+            settings = [
+                setting for setting in self.config.obs_control_settings
+                if setting.get("timing") == trigger
+            ]
+
             if not settings:
                 # logger.debug(f"制御設定がないのでスキップ")
                 return  # 該当する設定がない場合は何もしない
