@@ -555,7 +555,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=12.1.0" },
     { name = "pyside6", specifier = ">=6.10.2" },
     { name = "spoutgl", marker = "sys_platform == 'win32'", specifier = ">=0.1.1" },
-    { name = "stream-helper-core", extras = ["updates", "audio"], url = "https://github.com/dj-kata/stream_helper_core/archive/e46bfe86a8c2cef140f9e4b49d04e633ed18f66f.tar.gz" },
+    { name = "stream-helper-core", extras = ["updates", "audio"], url = "https://github.com/dj-kata/stream_helper_core/archive/569eaab77435dcb7bfb30efa62213c8ca4515d7d.tar.gz" },
     { name = "websockets", specifier = ">=16.0" },
 ]
 
@@ -3788,8 +3788,8 @@ wheels = [
 [[package]]
 name = "stream-helper-core"
 version = "0.3.0"
-source = { url = "https://github.com/dj-kata/stream_helper_core/archive/e46bfe86a8c2cef140f9e4b49d04e633ed18f66f.tar.gz" }
-sdist = { hash = "sha256:85a6f143f53120c224bf886f44affced171841cd5012051a9bd8e1b891d954ff" }
+source = { url = "https://github.com/dj-kata/stream_helper_core/archive/569eaab77435dcb7bfb30efa62213c8ca4515d7d.tar.gz" }
+sdist = { hash = "sha256:3bc263999a89e96f98a583769e7b7f17d4e7a92ed0980d8b426d8af5fa8a9c64" }
 
 [package.optional-dependencies]
 audio = [

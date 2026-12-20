@@ -119,6 +119,7 @@ build_exe_options = {
         "src.funcs",
         "src.logger",
         "stream_helper_core.loopback_http",
+        "stream_helper_core.http_response",
         "stream_helper_core.github_update",
         "src.obs_control",
         "src.result",
