@@ -18,7 +18,9 @@ from src.developer_api_transport import DeveloperApiServer
 from misc.test_developer_api_transport import receive
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
-from src.developer_api_state import DeveloperApiState, RESULT_RESUME_SECONDS
+from src.developer_api_state import (
+    CAPTURE_CONTINUITY_SECONDS, FRAME_TIMEOUT, DeveloperApiState, RESULT_RESUME_SECONDS, capture_continues,
+)
 from misc.test_developer_api_state import chart, Sink
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -154,6 +154,7 @@ class ReviewProbes(unittest.TestCase):
         w._finished_play = None
         w.otoge_input_viewer_client.finish_play.return_value = None
         w.detect_current_mode.return_value = detect_mode.result
+        w.obs_manager.is_spout_capture.return_value = False
         play = self.row("PLAY")
         play.detect_mode = detect_mode.play
         play.judge = Judge(pg=100)
@@ -250,7 +251,10 @@ class ReviewProbes(unittest.TestCase):
         from misc.test_developer_api_state import Sink
 
         sink = Sink()
-        with patch("src.developer_api_state.monotonic", return_value=10.) as clock:
+        with patch.object(gui, "time") as app_clock, patch(
+            "src.developer_api_state.monotonic", return_value=10.
+        ) as clock:
+            app_clock.monotonic.side_effect = clock
             w = self._api_window(sink)
             play_id = sink.last("play")["play_id"]
             self._tick(w, detect_mode.result)
@@ -455,7 +459,7 @@ class ReviewProbes(unittest.TestCase):
                 last = gui.time.monotonic.call_count
                 tick(ms, mode)
                 if ms in (200, resume) and enabled and gap_ms == 1000:
-                    # Exactly one app clock read is enough to drive both transitions.
+                    # Capture start/end and one shared transition-time read.
                     transition_clock_reads.append(gui.time.monotonic.call_count - last)
 
         if fail_first_retry:
@@ -486,7 +490,7 @@ class ReviewProbes(unittest.TestCase):
                 self.assertEqual([opts["event_only"] for _, opts in confirms], [True, False])
                 self.assertEqual(confirms[0][0]["data"], confirms[1][0]["data"])
         if transition_clock_reads:
-            self.assertEqual(transition_clock_reads, [1, 1])
+            self.assertEqual(transition_clock_reads, [3, 3])
 
     def test_retry_while_init_near_resume_limit(self):
         self._check_result_resume_limit(950)
@@ -511,6 +515,108 @@ class ReviewProbes(unittest.TestCase):
 
     def test_retry_while_init_capture_loss_after_success_invalidates_guard(self):
         self._check_result_resume_limit(950, capture_lost_at=1130)
+
+    def _check_tick_delay_before_init(self, delay_ms, *, enabled=True, lose_capture=False,
+                                      stale_spout=False, slow_ocr=False, short_flicker_ms=100):
+        w, sink, tick = self._retry_result_fixture(enabled)
+        original_id = sink.last("play")["play_id"]
+        if stale_spout:
+            w.obs_manager.is_spout_capture.return_value = True
+            w.obs_manager.capture_sample = (1, 1)
+            w.obs_manager.capture_sample_completed_ns = 10_000_000_000
+            gui.time.perf_counter_ns.return_value = 10_000_000_000
+        tick(0)
+        if slow_ocr:
+            read = w.screen_reader.read_result_screen.side_effect
+
+            def slow_read():
+                gui.time.monotonic.return_value += .3
+                return read()
+            w.screen_reader.read_result_screen.side_effect = slow_read
+        if stale_spout:
+            w.obs_manager.capture_sample = (1, 2)
+            w.obs_manager.capture_sample_completed_ns = 10_100_000_000
+            gui.time.perf_counter_ns.return_value = 10_100_000_000
+        with patch.object(self.db.database, "insert_result", side_effect=OSError("first save")):
+            tick(100)
+        original_timestamp = w.result_timestamp
+        delay, retry = gui.QTimer.singleShot.call_args.args
+        self.assertEqual(delay, 1000)
+        self.assertEqual(len(w._pending_saves), 1)
+        if lose_capture:
+            w.obs_manager.is_capture_ready.return_value = False
+            tick(200)
+            w.obs_manager.is_capture_ready.return_value = True
+        if stale_spout:
+            # Same sample read again; its completion timestamp never changes.
+            gui.time.perf_counter_ns.return_value = 11_200_000_000
+            tick(1200)
+
+        enter = 100 + delay_ms
+        if stale_spout:
+            gui.time.perf_counter_ns.return_value = (10_000 + enter) * 1_000_000
+        tick(enter, detect_mode.init)
+        retry_ms = max(1120, enter + 10)
+        gui.time.monotonic.return_value = 10 + retry_ms / 1000
+        with patch("src.developer_api_state.monotonic", return_value=10 + retry_ms / 1000):
+            retry()
+        if short_flicker_ms > 100:
+            for ms in range(enter + 100, enter + short_flicker_ms, 100):
+                tick(ms, detect_mode.init)
+        allowed = delay_ms < 2000 and not lose_capture and not stale_spout and short_flicker_ms <= 1000
+        after = enter + short_flicker_ms
+        for index, ms in enumerate((after, after + 100, after + 200), 3):
+            if stale_spout:
+                ns = (10_000 + ms) * 1_000_000
+                gui.time.perf_counter_ns.return_value = ns
+                w.obs_manager.capture_sample = (1, index)
+                w.obs_manager.capture_sample_completed_ns = ns
+            tick(ms)
+        self.assertFalse(w._pending_saves)
+        if enabled:
+            confirms = [m for m, _ in self._confirmations(sink)]
+            ids = {m["play_id"] for m in confirms}
+            self.assertEqual(ids, {original_id} if allowed else {original_id, None})
+            self.assertEqual(len({m["data"]["confirmation_sequence"] for m in confirms}), 1 if allowed else 2)
+        with self.subTest("SQLite"):
+            self.assertEqual(self._result_count(), 1 if allowed else 2)
+        with self.subTest("timestamp"):
+            self.assertEqual(w.result_timestamp == original_timestamp, allowed)
+        self.assertEqual(w.obs_manager.screenshot.call_count, 6 + int(stale_spout)
+                         + ((short_flicker_ms - 1) // 100 if short_flicker_ms > 100 else 0))
+
+    def test_retry_after_tick_delay_before_first_init(self):
+        self._check_tick_delay_before_init(1010)
+
+    def test_retry_after_tick_delay_before_first_init_with_api_off(self):
+        self._check_tick_delay_before_init(1010, enabled=False)
+
+    def test_retry_after_exactly_one_second_before_first_init(self):
+        self._check_tick_delay_before_init(1000)
+
+    def test_retry_after_one_second_and_one_ms_before_first_init(self):
+        self._check_tick_delay_before_init(1001)
+
+    def test_retry_after_1999_ms_before_first_init(self):
+        self._check_tick_delay_before_init(1999)
+
+    def test_retry_after_2000_ms_before_first_init(self):
+        self._check_tick_delay_before_init(2000)
+
+    def test_retry_after_2000_ms_before_first_init_even_if_ocr_finishes_late(self):
+        self._check_tick_delay_before_init(2000, slow_ocr=True)
+
+    def test_retry_cannot_bridge_explicit_capture_loss_before_first_init(self):
+        self._check_tick_delay_before_init(1010, lose_capture=True)
+
+    def test_retry_cannot_bridge_reused_spout_before_first_init(self):
+        self._check_tick_delay_before_init(2000, enabled=False, stale_spout=True)
+
+    def test_retry_cannot_bridge_reused_spout_with_api_on(self):
+        self._check_tick_delay_before_init(2000, stale_spout=True)
+
+    def test_retry_cannot_extend_init_itself_past_one_second_after_tick_delay(self):
+        self._check_tick_delay_before_init(1010, short_flicker_ms=1001)
 
     def test_same_score_for_next_play_is_distinct_from_late_retry(self):
         w, sink, tick = self._retry_result_fixture(True)

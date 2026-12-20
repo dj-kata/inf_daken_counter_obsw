@@ -697,6 +697,7 @@ class OBSWebSocketManager(QObject):
                 frame, generation, seq, completed = self.spout_capture.latest_sample()
                 if track_sample:
                     self.capture_sample = (generation, seq)
+                    self.capture_sample_completed_ns = completed
                 if frame is not None and perf.enabled:
                     repeated = getattr(self, "_last_sample", None) == (generation, seq)
                     perf.finish("frame.reused" if repeated else "frame.new", completed)

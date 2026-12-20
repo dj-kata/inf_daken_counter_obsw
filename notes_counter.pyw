@@ -45,7 +45,9 @@ except ImportError:
 
 from src.config import Config
 from src.classes import detect_mode, play_style, difficulty, clear_lamp
-from src.developer_api_state import RESULT_RESUME_SECONDS
+from src.developer_api_state import (
+    CAPTURE_CONTINUITY_SECONDS, FRAME_TIMEOUT, RESULT_RESUME_SECONDS, capture_continues,
+)
 from src.funcs import *
 from src.obs_websocket_manager import OBSWebSocketManager
 from src.songinfo import SongDatabase, download_latest_songinfo
@@ -755,6 +757,7 @@ class MainWindow(MainWindowUI):
             return
 
         self.__dict__.pop("_result_save_until", None)
+        self.__dict__.pop("_result_capture_sample", None)
         if self.__dict__.pop("_result_saved_in_init", False):
             self._set_result_screen_handled(False)
         if self.score_viewer is not None:
@@ -1281,11 +1284,18 @@ class MainWindow(MainWindowUI):
             self._previous_tick = perf.start()
             if not self.obs_manager.is_capture_ready():
                 self.__dict__.pop("_result_save_until", None)
+                self.__dict__.pop("_result_capture_sample", None)
                 if api:
                     api.frame(False)
                 return
 
-            if api and self.obs_manager.is_spout_capture():
+            track_result = (self.current_mode == detect_mode.result
+                            or self.__dict__.get("_result_save_until") is not None)
+            track_spout = (api or track_result) and self.obs_manager.is_spout_capture()
+            # Synchronous captures have no producer timestamp. Use the start
+            # of the read so capture/decoding work cannot renew an old image.
+            sample_at = time.monotonic() if track_result and not track_spout else None
+            if track_spout:
                 self.obs_manager.screenshot(track_sample=True)
                 sample = self.obs_manager.capture_sample
             else:
@@ -1293,12 +1303,39 @@ class MainWindow(MainWindowUI):
                 sample = None
             if self.obs_manager.screen is None:
                 self.__dict__.pop("_result_save_until", None)
+                self.__dict__.pop("_result_capture_sample", None)
                 if api:
                     api.frame(False)
                 return
 
+            capture_now = None
+            if track_result or track_spout:
+                capture_now = time.monotonic()
+                if track_spout:
+                    # completed_ns uses perf_counter_ns. Project its age onto
+                    # the monotonic clock before OCR can add any delay.
+                    age = max(0, time.perf_counter_ns() - self.obs_manager.capture_sample_completed_ns)
+                    sample_at = capture_now - age / 1_000_000_000
+
+            result_capture_continues = False
+            if track_result:
+                previous = self.__dict__.get("_result_capture_sample")
+                reused = sample is not None and previous is not None and previous[0] == sample
+                if reused:
+                    sample_at = previous[1]
+                result_capture_continues = previous is not None and capture_continues(
+                    previous[1], sample_at, capture_now)
+                if not result_capture_continues or (
+                    reused and self.current_mode == detect_mode.init and capture_now >= sample_at + FRAME_TIMEOUT
+                ):
+                    self.__dict__.pop("_result_save_until", None)
+                if capture_now < sample_at + CAPTURE_CONTINUITY_SECONDS:
+                    self._result_capture_sample = (sample, sample_at)
+                else:
+                    self.__dict__.pop("_result_capture_sample", None)
+
             if api:
-                self._developer_api_fresh = api.frame(True, sample)
+                self._developer_api_fresh = api.frame(True, sample, sampled_at=sample_at, now=capture_now)
 
             self.screen_reader.update_screen(self.obs_manager.screen)
 
@@ -1309,7 +1346,10 @@ class MainWindow(MainWindowUI):
 
             # モードが変わった場合のイベント処理
             if new_mode != self.current_mode:
-                self.on_mode_changed(self.current_mode, new_mode)
+                if self.current_mode == detect_mode.result and new_mode == detect_mode.init:
+                    self.on_mode_changed(self.current_mode, new_mode, result_capture_continues=result_capture_continues)
+                else:
+                    self.on_mode_changed(self.current_mode, new_mode)
             elif api and (new_mode in (detect_mode.play, detect_mode.result) or api.mode != new_mode.name):
                 api.transition(new_mode.name, getattr(self.last_play_mode, "name", None), self._play_sequence,
                                result_handled=new_mode == detect_mode.result and self._result_screen_handled)
@@ -1385,7 +1425,7 @@ class MainWindow(MainWindowUI):
         self._save_runtime_state()
         logger.info(f"result screen save guard: {'locked' if handled else 'unlocked'}")
     
-    def on_mode_changed(self, old_mode: detect_mode, new_mode: detect_mode):
+    def on_mode_changed(self, old_mode: detect_mode, new_mode: detect_mode, *, result_capture_continues=False):
         """モード変更時の処理"""
         # logger.info(f"モード変更: {old_mode.name} -> {new_mode.name}")
         if new_mode != detect_mode.select:
@@ -1399,9 +1439,14 @@ class MainWindow(MainWindowUI):
         resume_pending_result = False
         if old_mode == detect_mode.result and new_mode == detect_mode.init:
             result_transition_at = time.monotonic()
-            pending_until = self.__dict__.pop("_result_save_until", None)
-            if pending_until is not None and result_transition_at <= pending_until:
+            if result_capture_continues and any(
+                detail is not None and row.timestamp == self.result_timestamp
+                for row, detail in self._pending_saves.values()
+            ):
                 self._result_save_until = result_transition_at + RESULT_RESUME_SECONDS
+            else:
+                self.__dict__.pop("_result_save_until", None)
+                self.__dict__.pop("_result_capture_sample", None)
         elif old_mode == detect_mode.init and new_mode == detect_mode.result:
             result_transition_at = time.monotonic()
             pending_until = self.__dict__.pop("_result_save_until", None)
@@ -1412,6 +1457,7 @@ class MainWindow(MainWindowUI):
                 self._set_result_screen_handled(False)
         elif new_mode != detect_mode.init:
             self.__dict__.pop("_result_save_until", None)
+            self.__dict__.pop("_result_capture_sample", None)
             self.__dict__.pop("_result_saved_in_init", None)
 
         api = self.__dict__.get("_developer_api_state")
@@ -2005,7 +2051,6 @@ class MainWindow(MainWindowUI):
                 detail is not None and row.timestamp == self.result_timestamp
                 for row, detail in self._pending_saves.values()
             ):
-                self._result_save_until = time.monotonic() + RESULT_RESUME_SECONDS
                 return False
 
             detailed_result = self.screen_reader.read_result_screen()
@@ -2051,9 +2096,6 @@ class MainWindow(MainWindowUI):
             status = self.result_database.persist_one(result)
         except Exception:
             self._pending_saves[key] = (result, detail)
-            if (detail is not None and self.current_mode == detect_mode.result
-                    and result.timestamp == self.result_timestamp):
-                self._result_save_until = time.monotonic() + RESULT_RESUME_SECONDS
             self._retry_action.setVisible(True)
             self.statusBar().showMessage("記録が未保存です。メニューから再試行できます")
             if attempt < 2:

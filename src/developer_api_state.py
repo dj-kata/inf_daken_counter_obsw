@@ -17,6 +17,11 @@ RESULT_RESUME_SECONDS = 1.0
 logger = logging.getLogger(__name__)
 
 
+def capture_continues(previous, sample_at, now):
+    return (previous is not None and previous <= sample_at < previous + CAPTURE_CONTINUITY_SECONDS
+            and now < sample_at + CAPTURE_CONTINUITY_SECONDS)
+
+
 def _guard(fn):
     @wraps(fn)
     def safe(self, *args, **kwargs):
@@ -136,12 +141,14 @@ class DeveloperApiState:
                    key[3], ordered=True)
 
     @_guard
-    def frame(self, ready, token=None):
+    def frame(self, ready, token=None, *, sampled_at=None, now=None):
         """Reuse of a received sample does not renew capture continuity."""
-        now = monotonic()
-        fresh = bool(ready and (token is None or token != self._frame_token))
+        now = monotonic() if now is None else now
+        sample_at = now if sampled_at is None else sampled_at
         last = self._last_frame_at
-        if last is not None and now - last >= CAPTURE_CONTINUITY_SECONDS:
+        fresh = bool(ready and (token is None or token != self._frame_token)
+                     and now < sample_at + CAPTURE_CONTINUITY_SECONDS)
+        if last is not None and not capture_continues(last, sample_at if fresh else last, now):
             self._last_frame_at = last = None
             self._awaiting_result = self._play_candidate = self._prior_result = None
             self._result_resume = None
@@ -151,10 +158,15 @@ class DeveloperApiState:
                 self._result_context = None
                 self._result_has_state = False
                 self._emit("result", _outcome("unavailable"), ordered=True)
+        if not ready and self.mode == "result" and self._result_context is not None:
+            self._result_context = None
+            self._result_has_state = False
+            self._prior_result = None
+            self._emit("result", _outcome("unavailable"), ordered=True)
         if fresh:
             self._frame_token = token
-            self._last_frame_at = now
-        available = bool(ready and (fresh or last is not None and now - last < FRAME_TIMEOUT))
+            self._last_frame_at = sample_at
+        available = bool(ready and (fresh or last is not None and now < last + FRAME_TIMEOUT))
         if available != self.capture_ready:
             self.capture_ready = available
             self._screen()
