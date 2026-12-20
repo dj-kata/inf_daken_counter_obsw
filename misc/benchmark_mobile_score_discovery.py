@@ -2,6 +2,9 @@
 
 import time
 from statistics import median, quantiles
+from threading import Thread
+
+from stream_helper_core import network_info as core_network
 from unittest.mock import patch
 
 from src import network_info as net
@@ -18,20 +21,26 @@ def run(background, enabled):
         time.sleep(0.010)
         return [net.NetworkInterface("LAN", "10.0.0.1")]
 
+    workers = []
+    def make_worker(*args, **kwargs):
+        worker = Thread(*args, **kwargs)
+        workers.append(worker)
+        return worker
+
     discovery = net.MobileScoreDiscovery(clock=lambda: current, enumerate_interfaces=lookup)
-    with patch.object(net, "get_local_ipv4_interfaces", lookup):
+    with patch.object(net, "get_local_ipv4_interfaces", lookup), patch.object(core_network, "Thread", make_worker):
         for tick in range(120):
             current = tick * 0.5
-            if discovery._job:
-                discovery._job[1].join()  # Advance the simulation outside the timed UI call.
+            if workers:
+                workers[-1].join()  # Advance the simulation outside the timed UI call.
             start = time.perf_counter()
             if background:
                 discovery.poll(enabled, 8787, "")
             elif enabled:
                 net.get_mobile_score_url(8787)
             elapsed.append((time.perf_counter() - start) * 1000)
-    if discovery._job:
-        discovery._job[1].join()
+    if workers:
+        workers[-1].join()
     discovery.close()
     return calls, median(elapsed), quantiles(elapsed, n=100)[94]
 
