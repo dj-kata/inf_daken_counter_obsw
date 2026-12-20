@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from contextlib import AsyncExitStack, chdir
+from contextlib import AsyncExitStack, chdir, contextmanager
 from importlib.metadata import distribution
 import json
 import logging
@@ -15,7 +15,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns, process_time
-from types import SimpleNamespace as NS
+from types import ModuleType, SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
 
@@ -24,6 +24,7 @@ BASE = "3315dd21590a0289d879b4abc44fef5ab3277814"
 SUITE = (
     "misc.test_developer_api_transport", "misc.test_developer_api_state",
     "misc.test_developer_api_app_hooks", "misc.test_developer_api_config",
+    "misc.test_review_probes",
 )
 
 
@@ -222,6 +223,23 @@ async def run_benchmarks(count, trials):
             await benchmark(label, hooks, count, clients, enabled)
 
 
+@contextmanager
+def synthetic_notebook_result():
+    # SQLite probes synthesize recognition results. Only the notebook type
+    # imported by the result model is needed, not its resources.
+    notebook_result = ModuleType("result")
+    notebook_result.ResultOptions = type("ResultOptions", (), {})
+    previous = sys.modules.get("result")
+    sys.modules["result"] = notebook_result
+    try:
+        yield
+    finally:
+        if previous is None:
+            del sys.modules["result"]
+        else:
+            sys.modules["result"] = previous
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--benchmark", action="store_true")
@@ -239,9 +257,10 @@ def main():
             print(f"OS={platform.platform()} Python={platform.python_version()} "
                   f"baseline={BASE} HEAD={git('rev-parse', 'HEAD').strip()}")
             print(f"sh_core={websocket.__file__} origin={origin}", flush=True)
-            tests = unittest.defaultTestLoader.loadTestsFromNames(SUITE)
-            if not unittest.TextTestRunner(verbosity=2).run(tests).wasSuccessful():
-                raise SystemExit(1)
+            with synthetic_notebook_result():
+                tests = unittest.defaultTestLoader.loadTestsFromNames(SUITE)
+                if not unittest.TextTestRunner(verbosity=2).run(tests).wasSuccessful():
+                    raise SystemExit(1)
             if args.benchmark:
                 asyncio.run(run_benchmarks(args.samples, args.trials))
         finally:

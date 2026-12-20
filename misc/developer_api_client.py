@@ -15,6 +15,7 @@ class View:
     def __init__(self):
         self.session = None
         self.sequences = {}
+        self.confirmations = set()
         self.active = None
         self.play_id = self.finalized = None
 
@@ -33,6 +34,7 @@ class View:
         if message["session_id"] != self.session:
             self.session = message["session_id"]
             self.sequences.clear()
+            self.confirmations.clear()
             self.clear_display()
             seen.clear()
 
@@ -63,7 +65,12 @@ class View:
             if play_id is not None and play_id == self.play_id:
                 self.active = None
                 self.finalized = play_id
-            print("confirmed" if sequence > previous else "confirmed snapshot",
+            # Display sequences increase after a screen flicker. Use the
+            # original confirmation sequence to count each save only once.
+            confirmation = data.get("confirmation_sequence") or sequence
+            repeated = confirmation in self.confirmations
+            self.confirmations.add(confirmation)
+            print("confirmed snapshot" if repeated else "confirmed",
                   play_id, "final EX:", data["ex_score"], "chart:", data["music"], flush=True)
         else:
             print("result", play_id, data["status"], flush=True)

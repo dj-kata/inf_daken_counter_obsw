@@ -1304,8 +1304,9 @@ class MainWindow(MainWindowUI):
             # モードが変わった場合のイベント処理
             if new_mode != self.current_mode:
                 self.on_mode_changed(self.current_mode, new_mode)
-            elif api and (new_mode == detect_mode.play or api.mode != new_mode.name):
-                api.transition(new_mode.name, getattr(self.last_play_mode, "name", None), self._play_sequence)
+            elif api and (new_mode in (detect_mode.play, detect_mode.result) or api.mode != new_mode.name):
+                api.transition(new_mode.name, getattr(self.last_play_mode, "name", None), self._play_sequence,
+                               result_handled=new_mode == detect_mode.result and self._result_screen_handled)
 
             # 各モードでの処理
             if self.current_mode == detect_mode.select:
@@ -1389,7 +1390,8 @@ class MainWindow(MainWindowUI):
         api = self.__dict__.get("_developer_api_state")
         if api:
             api.transition(new_mode.name, getattr(self.last_play_mode, "name", None),
-                           self._play_sequence + (new_mode == detect_mode.play))
+                           self._play_sequence + (new_mode == detect_mode.play),
+                           result_handled=new_mode == detect_mode.result and self._result_screen_handled)
 
         # OBS制御トリガーの実行
         trigger_map = {
@@ -1963,7 +1965,12 @@ class MainWindow(MainWindowUI):
     def process_result_mode(self):
         """リザルト画面での処理"""
         try:
-            if self._result_screen_handled or any(
+            if self._result_screen_handled:
+                api = self.__dict__.get("_developer_api_state")
+                if api:
+                    api.result_already_handled()
+                return False
+            if any(
                 detail is not None and row.timestamp == self.result_timestamp
                 for row, detail in self._pending_saves.values()
             ):

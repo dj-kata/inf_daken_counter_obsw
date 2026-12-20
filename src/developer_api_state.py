@@ -1,6 +1,7 @@
 """App-side v1 state. Call only on the Qt thread; submitted values are owned."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import wraps
 import logging
 from time import monotonic, time_ns
@@ -11,6 +12,8 @@ JUDGMENTS = ("pg", "gr", "gd", "bd", "pr", "cb")
 HEARTBEAT = 2.0
 FRAME_TIMEOUT = 1.0
 RESULT_BRIDGE_SECONDS = 10.0
+CAPTURE_CONTINUITY_SECONDS = 2.0
+RESULT_RESUME_SECONDS = 1.0
 logger = logging.getLogger(__name__)
 
 
@@ -55,7 +58,14 @@ def _identity(music):
 
 def _outcome(status):
     return dict(status=status, music=None, judge=None, ex_score=None, bp=None, lamp=None,
-                option=None, dead=None, previous=None, chart_changed=None)
+                option=None, dead=None, previous=None, chart_changed=None, confirmation_sequence=None)
+
+
+@dataclass(eq=False)
+class _ResultContext:
+    play_id: str | None
+    provisional: dict | None
+    confirmed: dict | None = None
 
 
 class DeveloperApiState:
@@ -79,9 +89,12 @@ class DeveloperApiState:
         self._observed = None
         self._last_play_publish = 0.
         self._frame_token = None
-        self._last_frame_at = 0.
-        self._result_serial = 0
+        self._last_frame_at = None
+        self._play_disconnected = False
+        self._play_restarts = 0
         self._result_context = None
+        self._result_resume = None
+        self._result_has_state = False
         self._records = {}
         self._initial = None
         self._play_layout = None
@@ -114,7 +127,8 @@ class DeveloperApiState:
         self._emit("result", _outcome("inactive"), ordered=True)
 
     def _screen(self):
-        key = (self.mode, self.capture_ready, self.layout, self._play_id if self._playing else None)
+        key = (self.mode, self.capture_ready, self.layout,
+               self._play_id if self._playing and not self._play_disconnected else None)
         if key == self._screen_key:
             return
         self._screen_key = key
@@ -123,13 +137,24 @@ class DeveloperApiState:
 
     @_guard
     def frame(self, ready, token=None):
-        """One existing capture sample; a reused Spout sample never renews observation time."""
+        """Reuse of a received sample does not renew capture continuity."""
         now = monotonic()
         fresh = bool(ready and (token is None or token != self._frame_token))
+        last = self._last_frame_at
+        if last is not None and now - last >= CAPTURE_CONTINUITY_SECONDS:
+            self._last_frame_at = last = None
+            self._awaiting_result = self._play_candidate = self._prior_result = None
+            self._result_resume = None
+            if self._playing:
+                self._play_disconnected = True
+            elif self.mode == "result":
+                self._result_context = None
+                self._result_has_state = False
+                self._emit("result", _outcome("unavailable"), ordered=True)
         if fresh:
             self._frame_token = token
             self._last_frame_at = now
-        available = bool(ready and (fresh or now - self._last_frame_at < FRAME_TIMEOUT))
+        available = bool(ready and (fresh or last is not None and now - last < FRAME_TIMEOUT))
         if available != self.capture_ready:
             self.capture_ready = available
             self._screen()
@@ -140,56 +165,101 @@ class DeveloperApiState:
                 self._change_select(None)
             elif self.mode in ("init", "option"):
                 self._awaiting_result = self._play_candidate = self._prior_result = None
+                self._result_resume = None
         elif not fresh and self._playing and now - self._last_play_publish >= HEARTBEAT:
             self._emit_play(now)
         return fresh
 
+    def _start_play(self, layout, play_id, music):
+        self._playing = True
+        self._play_id, self._play_layout, self._play_music = play_id, layout, music
+        self._play_disconnected = False
+        self._counts = self._observed = None
+        self._valid = False
+        self._emit_play(ordered=True)
+
     @_guard
-    def transition(self, mode, layout, play_sequence):
+    def transition(self, mode, layout, play_sequence, *, result_handled=False):
         layout = layout if mode == "play" else None
-        if mode == self.mode:
-            if layout != self.layout:
+        old = self.mode
+        if mode == old:
+            if self._playing and self._play_disconnected and self.capture_ready:
+                self._playing = self._valid = False
+                self._emit_play(ordered=True)
+                self._play_restarts += 1
+                self.layout = layout
+                self._start_play(layout, f"{self.session_id}-{play_sequence}-r{self._play_restarts}", None)
+                self._screen()
+            elif layout != self.layout:
                 self.layout = layout
                 if self._playing:
                     self._play_layout = layout
                 self._screen()
+            elif mode == "result" and self._result_context is None and self.capture_ready:
+                self._enter_result(None, None, handled=result_handled)
             return
-        old = self.mode
+
         self.mode, self.layout = mode, layout
-        if self._playing and mode != "play":
+        if self._playing:
             self._playing = False
+            if self._play_disconnected:
+                self._valid = False
+            else:
+                self._awaiting_result = (self._play_id, self._play_music, monotonic())
             self._emit_play(ordered=True)
-            self._awaiting_result = (self._play_id, self._play_music, monotonic())
+        if old == "result":
+            self._result_resume = ((self._result_context, monotonic())
+                                   if mode == "init" and self._result_context is not None else None)
+            self._result_context = None
+            self._result_has_state = False
+            self._emit("result", _outcome("inactive"), ordered=True)
         if mode == "play":
-            self._play_music = self._play_candidate or self._prior_result
-            if self._play_music and layout and self._play_music["style"] != layout[:2].upper():
-                self._play_music = None
-            self._play_layout = layout
-            self._play_candidate = self._prior_result = self._awaiting_result = None
-            self._playing = True
-            self._play_id = f"{self.session_id}-{play_sequence}"
-            self._counts = self._observed = None
-            self._valid = False
-            self._emit_play(ordered=True)
+            music = self._play_candidate or self._prior_result
+            if music and layout and music["style"] != layout[:2].upper():
+                music = None
+            self._play_candidate = self._prior_result = self._awaiting_result = self._result_resume = None
+            self._start_play(layout, f"{self.session_id}-{play_sequence}", music)
         elif mode in ("select", "option"):
-            self._awaiting_result = self._prior_result = None
+            self._awaiting_result = self._prior_result = self._result_resume = None
             if mode == "select":
                 self._play_candidate = None
         if old == "select" and mode != "select" and self._selection is not None:
             self._selection = None
             self._emit("select", {"music": None}, ordered=True)
         if mode == "result":
-            self._result_serial += 1
+            now = monotonic()
+            resume = self._result_resume
             waiting = self._awaiting_result
-            play_id, provisional = (waiting[:2] if waiting and monotonic() - waiting[2] <= RESULT_BRIDGE_SECONDS
-                                    else (None, None))
-            self._result_context = (self._result_serial, play_id, provisional)
-            self._awaiting_result = self._play_candidate = self._prior_result = None
-            self._emit("result", _outcome("pending"), play_id, ordered=True)
-        elif old == "result":
-            self._result_context = None
-            self._emit("result", _outcome("inactive"), ordered=True)
+            self._awaiting_result = self._play_candidate = self._prior_result = self._result_resume = None
+            if resume and now - resume[1] <= RESULT_RESUME_SECONDS:
+                self._result_context = context = resume[0]
+                if context.confirmed is not None:
+                    self._prior_result = context.confirmed["music"]
+                    self._result_has_state = True
+                    self._emit("result", context.confirmed, context.play_id, ordered=True)
+                else:
+                    self._emit_result_status(result_handled)
+            else:
+                play_id, provisional = (waiting[:2] if waiting and now - waiting[2] <= RESULT_BRIDGE_SECONDS
+                                        else (None, None))
+                self._enter_result(play_id, provisional, handled=result_handled)
         self._screen()
+
+    def _enter_result(self, play_id, provisional, *, handled):
+        self._result_context = _ResultContext(play_id, provisional)
+        self._emit_result_status(handled)
+
+    def _emit_result_status(self, handled):
+        self._result_has_state = handled
+        self._emit("result", _outcome("unavailable" if handled else "pending"),
+                   None if handled else self._result_context.play_id, ordered=True)
+
+    @_guard
+    def result_already_handled(self):
+        # An API restart or a long loss can leave the app's save guard set
+        # without a trustworthy confirmation in this API session.
+        if self._result_context is not None and not self._result_has_state:
+            self._emit_result_status(True)
 
     @_guard
     def select(self, result=None, song=None):
@@ -241,11 +311,12 @@ class DeveloperApiState:
         if tracked is None or status != "saved":
             return
         _, context = tracked
-        _, play_id, provisional = context
+        play_id, provisional = context.play_id, context.provisional
         music = _music(row, detail.songinfo, "result", detail.level)
         current = context is self._result_context
         if current:
             self._prior_result = music
+            self._result_has_state = True
         last_score = _number(row.pre_score)
         last_bp = _number(row.pre_bp)
         last_lamp = _name(row.pre_lamp)
@@ -255,8 +326,8 @@ class DeveloperApiState:
                             bp=last_bp if last_bp is not None and last_bp < 99999999 else None,
                             lamp=last_lamp if last_lamp != "noplay" else None)
         option = row.option
-        self._emit("result", dict(
-            status="confirmed", music=music,
+        context.confirmed = dict(
+            status="confirmed", confirmation_sequence=self.sequences["result"] + 1, music=music,
             judge={name: int(getattr(row.judge, name)) for name in JUDGMENTS} if row.judge is not None else None,
             ex_score=_number(row.score), bp=_number(row.bp), lamp=_name(row.lamp),
             option=dict(arrange=option.arrange, battle=option.battle, gauge=_name(getattr(option, "option_gauge", None)),
@@ -264,4 +335,5 @@ class DeveloperApiState:
                         regularspeed=option.regularspeed) if option is not None else None,
             dead=row.dead if isinstance(row.dead, bool) else None, previous=previous,
             chart_changed=_identity(provisional) != _identity(music) if provisional and music else None,
-        ), play_id, ordered=True, event_only=not current)
+        )
+        self._emit("result", context.confirmed, play_id, ordered=True, event_only=not current)

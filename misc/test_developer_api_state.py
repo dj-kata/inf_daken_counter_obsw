@@ -122,3 +122,48 @@ class DeveloperApiStateTests(unittest.TestCase):
                 self.change("result")
                 self.assertIsNone(self.sink.last("result")["play_id"])
                 self.change("select")
+
+
+    def test_result_resume_does_not_cross_incompatible_boundaries(self):
+        for boundary in ("timeout", "capture_loss", "select", "play"):
+            with self.subTest(boundary=boundary), patch("src.developer_api_state.monotonic") as clock:
+                clock.return_value = 10.
+                self.state = DeveloperApiState(self.sink)
+                self.state.frame(True)
+                self.change("play")
+                self.change("result")
+                row = chart()
+                self.state.track_result(row)
+                self.state.result_status(row, NS(songinfo=None, level=10), "saved")
+                confirmed = self.sink.last("result")
+                self.change("init")
+                if boundary == "timeout":
+                    clock.return_value += 1.1
+                elif boundary == "capture_loss":
+                    self.state.frame(False)
+                elif boundary in ("select", "play"):
+                    self.change(boundary, sequence=2)
+                self.state.frame(True)
+                self.state.transition("result", None, 2, result_handled=boundary in ("timeout", "capture_loss"))
+                current = self.sink.last("result")
+                self.assertNotEqual(current["play_id"], confirmed["play_id"])
+                self.assertIsNone(current["data"]["confirmation_sequence"])
+                self.assertEqual(current["data"]["status"],
+                                 "unavailable" if boundary in ("timeout", "capture_loss") else "pending")
+
+    def test_capture_gap_on_result_invalidates_even_without_mode_change(self):
+        with patch("src.developer_api_state.monotonic", return_value=10.) as clock:
+            self.state.frame(True, (1, 1))
+            self.change("play")
+            self.change("result")
+            row = chart()
+            self.state.track_result(row)
+            self.state.result_status(row, NS(songinfo=None, level=10), "saved")
+            self.assertEqual(self.sink.last("result")["data"]["status"], "confirmed")
+            clock.return_value += 2.1
+            self.assertFalse(self.state.frame(True, (1, 1)))
+            self.assertEqual(self.sink.last("result")["data"]["status"], "unavailable")
+            self.assertTrue(self.state.frame(True, (1, 2)))
+            self.state.transition("result", None, 1, result_handled=True)
+            self.assertEqual(self.sink.last("result")["data"]["status"], "unavailable")
+            self.assertIsNone(self.sink.last("result")["play_id"])

@@ -61,24 +61,26 @@ music は譜面情報または null。曲名・難易度が確定できない場
 ```
 
 - active と valid は真偽値。終了時は active=false とし、リセット前の最終値を保持します。失敗時に前回値が残っていても valid=false なら有効値ではありません。
-- observed_at_ms は最後に有効な判定を読んだ時刻（Unixミリ秒）。古いSpoutフレームの再利用や認識失敗では進めません。プレー中は変化がなくても約2秒ごとに現在値を通知します。
+- observed_at_ms は最後に有効な判定を読んだローカル時刻（Unixミリ秒）。同じSpout受信サンプルの再利用や認識失敗では進めません。Spoutの定期読出しが成功すると、送信側の新規フレーム通知がなく画素が同一でも新しい受信サンプルになるため、この時刻が進むことだけでは送信元の映像更新を保証しません。プレー中は変化がなくても約2秒ごとに現在値を通知します。
 - judge は6種の累積値（整数）。EX=2×PG+GR、BP=BD+PR。判定未取得では judge、observed_at_ms、ex_score、bp は null、正しく読んだゼロは0。中間値を受信側で加算し直さないでください。
 - music は開始時の暫定譜面です。選曲を経由しないリトライでは直前の確定結果を使う場合があります。根拠がなければ null。通常更新は既存の認識周期に合わせます（約10 Hz）。
+- 判定の読取失敗や、最後の新規取得から2秒未満の映像の欠落だけでは、同じプレー画面に戻ったときIDは変わりません。新規サンプルが2秒以上途切れた後にプレー画面に戻ると、古い判定・譜面・観測時刻を引き継がず、新しいAPI側IDを割り当てます。本体のプレー記録は増えません。
 
 ### result
 
 ```json
-{"version":1,"type":"result","session_id":"e381e810","play_id":"e381e810-42","sequence":12,"timestamp_ms":1797734500000,"data":{"status":"confirmed","music":{"title":"サンプル曲","style":"SP","difficulty":"ANOTHER","level":12,"notes":2000,"source":"result"},"judge":{"pg":1440,"gr":390,"gd":85,"bd":10,"pr":8,"cb":6},"ex_score":3270,"bp":18,"lamp":"hard","option":{"arrange":"RANDOM","battle":false,"gauge":null,"assist":null,"flip":null,"allscratch":false,"regularspeed":false},"dead":false,"previous":{"ex_score":3200,"bp":22,"lamp":"clear"},"chart_changed":false}}
+{"version":1,"type":"result","session_id":"e381e810","play_id":"e381e810-42","sequence":12,"timestamp_ms":1797734500000,"data":{"status":"confirmed","music":{"title":"サンプル曲","style":"SP","difficulty":"ANOTHER","level":12,"notes":2000,"source":"result"},"judge":{"pg":1440,"gr":390,"gd":85,"bd":10,"pr":8,"cb":6},"ex_score":3270,"bp":18,"lamp":"hard","option":{"arrange":"RANDOM","battle":false,"gauge":null,"assist":null,"flip":null,"allscratch":false,"regularspeed":false},"dead":false,"previous":{"ex_score":3200,"bp":22,"lamp":"clear"},"chart_changed":false,"confirmation_sequence":12}}
 ```
 
-- status は pending（画面進入、未保存）、confirmed（保存成功）、inactive（画面離脱等）。pending / inactive の他のデータは null。未確定・不明値をゼロと同一視しないでください。
+- status は pending（画面進入、未保存）、confirmed（保存成功）、inactive（画面離脱等）、unavailable（リザルト画面だが保存済みの値との対応を証明できない）。confirmed 以外の data の他の項目は null。未確定・不明値をゼロと同一視しないでください。
 - 確定値は保存時の判定・スコア・ランプ・オプションを使います。lamp・gauge は列挙値の識別子または null。arrange・assist・flip は文字列または null、battle・allscratch・regularspeed は真偽値または null。dead は途中終了の真偽値または null。previous とその項目は不明なら null。chart_changed は暫定譜面との相違で、比較できなければ null。
-- play→init→result でも、映像が途切れず結果へ10秒以内に進めば同じIDを保持します。途中起動など対応不明なら play_id=null。リザルト未到達・重複認識・選曲登録・CSV取込で確定を合成しません。
+- play→init→result でも、映像が途切れず結果へ10秒以内に進めば同じIDを保持します。長い取得断の直後など対応不明なら play_id と chart_changed は null ですが、新規保存された結果は通知します。リザルト未到達・重複認識・選曲登録・CSV取込で確定を合成しません。
+- result→init→result が1秒以内で、その間に取得不能・次の選曲・別プレー・アカウント切替を挟まなければ、同じ結果とみなします。画面外は inactive、復帰時は保留中のIDまたは確定済みの内容を復元します。確定の再表示は新しい外側の sequence を持ちますが、data.confirmation_sequence は最初の確定通知の sequence のままです。APIを起動し直したときなど、すでに保存済みの画面でもこのセッションで照合できなければ unavailable で、DBを読み直したり再保存したりしません。
 - 保存再試行で以前のプレーが遅れて確定しても、元のIDでライブ通知されます。後続プレーの現在状態や結果スナップショットを上書きせず、再接続でも過去通知は再生しません。
 
 ## 受信側
 
-セッションが変わったら表示をクリアし、同じセッション・トピックの連番で重複や逆行を除外してください。スナップショットの再送は表示復元に使えても、確定を再計上しません。トピックをまたいだ着順は保証しません。確定値への置換は同じ session_id と play_id の組に限り、null の結果は直前プレーに推測で結び付けません。別PCとの対戦はIDではなく譜面情報を照合します。
+セッションが変わったら表示をクリアし、同じセッション・トピックの連番で重複や逆行を除外してください。スナップショットや確定の再表示は表示復元に使えます。新しい勝敗として集計するのは同じ `(session_id, data.confirmation_sequence)` につき一度だけです。play_id が null でもこの組で重複を除外できます。受信例では確定の表示と再表示を区別しています。トピックをまたいだ着順は保証しません。確定値への置換は同じ session_id と play_id の組に限り、null の結果は直前プレーに推測で結び付けません。別PCとの対戦はIDではなく譜面情報を照合します。
 
 active=false、valid=false、取得不可、切断、または観測なしが一定時間（例：5秒）続いたらライブ表示を止めます。別PCとの時計同期は前提にせず、同じPCの観測時刻とローカル単調時計で失効を管理します。遅い受信者は中間更新が集約されたり切断されたりすることがあります。厳密な一度限りの到達や切断中の全結果の再配信は保証しません。アカウント切替時は接続を閉じ、古い状態と送信待ちを破棄します。
 

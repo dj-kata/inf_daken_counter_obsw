@@ -162,6 +162,180 @@ class ReviewProbes(unittest.TestCase):
         w._set_result_screen_handled.side_effect = lambda flag: setattr(w, "_result_screen_handled", flag)
         return w
 
+    def _api_window(self, sink):
+        from misc.test_developer_api_state import chart
+        from src.classes import play_mode
+        from src.developer_api_state import DeveloperApiState
+
+        w = self.window()
+        w.last_play_mode = play_mode.sp_1p_l_new
+        w.obs_manager.is_spout_capture.return_value = False
+        w.obs_manager.is_capture_ready.return_value = True
+        w.process_play_mode = MethodType(gui.window_method("process_play_mode"), w)
+        w.screen_reader.get_judge_from_play_screen.return_value = w.current_judge
+        api = w._developer_api_state = DeveloperApiState(sink)
+        api.seed()
+        api.frame(True)
+        api.transition("select", None, 0)
+        api.select(chart("Score"))
+        api.transition("play", w.last_play_mode.name, w._play_sequence)
+        api.judge(w.current_judge)
+        return w
+
+    @staticmethod
+    def _tick(w, mode):
+        w.detect_current_mode.return_value = mode
+        w.main_loop()
+
+    def _result_count(self):
+        self.db.load()
+        return sum(r.detect_mode == detect_mode.result for r in self.db.results)
+
+    def test_api_long_capture_gap_does_not_attach_new_result_to_old_play(self):
+        from misc.test_developer_api_state import Sink
+
+        sink = Sink()
+        with patch("src.developer_api_state.monotonic", return_value=10.) as clock:
+            w = self._api_window(sink)
+            w.obs_manager.is_capture_ready.return_value = False
+            self._tick(w, detect_mode.play)
+            clock.return_value += 180
+            w.obs_manager.is_capture_ready.return_value = True
+            w.screen_reader.read_result_screen.return_value = DetailedResult(None, self.row("B"))
+            for _ in range(2):
+                self._tick(w, detect_mode.result)
+        result = sink.last("result")
+        self.assertEqual(self._result_count(), 1)
+        self.assertEqual(result["data"]["status"], "confirmed")
+        self.assertEqual(result["data"]["music"]["title"], "B")
+        self.assertIsNone(result["play_id"])
+        self.assertIsNone(result["data"]["chart_changed"])
+
+    def test_api_short_loss_and_long_gap_to_play_have_different_identity(self):
+        from misc.test_developer_api_state import Sink
+
+        sink = Sink()
+        with patch("src.developer_api_state.monotonic", return_value=10.) as clock:
+            w = self._api_window(sink)
+            original = sink.last("play")
+            w.screen_reader.get_judge_from_play_screen.return_value = None
+            self._tick(w, detect_mode.play)
+            self.assertFalse(sink.last("play")["data"]["valid"])
+            w.obs_manager.is_capture_ready.return_value = False
+            self._tick(w, detect_mode.play)
+            clock.return_value += .1
+            w.obs_manager.is_capture_ready.return_value = True
+            w.screen_reader.get_judge_from_play_screen.return_value = Judge(pg=101)
+            self._tick(w, detect_mode.play)
+            self.assertEqual(sink.last("play")["play_id"], original["play_id"])
+            self.assertTrue(sink.last("play")["data"]["valid"])
+            w.obs_manager.is_capture_ready.return_value = False
+            self._tick(w, detect_mode.play)
+            clock.return_value += 180
+            w.obs_manager.is_capture_ready.return_value = True
+            w.screen_reader.get_judge_from_play_screen.return_value = None
+            self._tick(w, detect_mode.play)
+            resumed = sink.last("play")
+            self.assertNotEqual(resumed["play_id"], original["play_id"])
+            for field in ("judge", "music", "observed_at_ms"):
+                self.assertIsNone(resumed["data"][field])
+            w.screen_reader.get_judge_from_play_screen.return_value = Judge(pg=2)
+            self._tick(w, detect_mode.play)
+            self.assertEqual(sink.last("play")["play_id"], resumed["play_id"])
+            self.assertEqual(sink.last("play")["data"]["ex_score"], 4)
+            self.assertEqual(w._play_sequence, 1)
+            self.assertEqual(len(self.db.database.get_all_results()), 0)
+
+    def test_api_result_init_before_confirmation_keeps_id(self):
+        from misc.test_developer_api_state import Sink
+
+        sink = Sink()
+        with patch("src.developer_api_state.monotonic", return_value=10.) as clock:
+            w = self._api_window(sink)
+            play_id = sink.last("play")["play_id"]
+            self._tick(w, detect_mode.result)
+            self._tick(w, detect_mode.init)
+            self.assertEqual(sink.last("result")["data"]["status"], "inactive")
+            clock.return_value += .1
+            self._tick(w, detect_mode.result)
+            self._tick(w, detect_mode.result)
+        self.assertEqual(self._result_count(), 1)
+        self.assertEqual(sink.last("result")["data"]["status"], "confirmed")
+        self.assertEqual(sink.last("result")["play_id"], play_id)
+
+    def test_api_confirmed_result_is_restored_in_live_and_requested_snapshots(self):
+        import asyncio
+        from misc.test_developer_api_transport import receive
+        from src.developer_api_state import DeveloperApiState
+        from src.developer_api_transport import DeveloperApiServer
+        from websockets.asyncio.client import connect
+
+        async def check():
+            server = DeveloperApiServer(0)
+            w = self._api_window(server)
+            server.start(w._developer_api_state.initial())
+            try:
+                async with asyncio.timeout(5):
+                    while not server.bound_port:
+                        await asyncio.sleep(.01)
+                    url = f"ws://127.0.0.1:{server.bound_port}/api/v1?topics=result"
+                    async with connect(url, proxy=None) as peer:
+                        self.assertEqual((await receive(peer))["data"]["status"], "inactive")
+                        self._tick(w, detect_mode.result)
+                        self._tick(w, detect_mode.result)
+                        pending, confirmed = await receive(peer), await receive(peer)
+                        self.assertEqual(pending["data"]["status"], "pending")
+                        self.assertEqual(confirmed["data"]["status"], "confirmed")
+                        self.assertIsNotNone(confirmed["play_id"])
+                        self._tick(w, detect_mode.init)
+                        self.assertEqual((await receive(peer))["data"]["status"], "inactive")
+                        self._tick(w, detect_mode.result)
+                        self._tick(w, detect_mode.result)
+                        restored = await receive(peer)
+                        self.assertEqual(restored["data"], confirmed["data"])
+                        self.assertEqual(restored["play_id"], confirmed["play_id"])
+                        self.assertGreater(restored["sequence"], confirmed["sequence"])
+                        self.assertEqual(restored["data"]["confirmation_sequence"], confirmed["sequence"])
+                        await peer.send('{"type":"request_snapshot"}')
+                        self.assertEqual(await receive(peer), restored)
+                    async with connect(url, proxy=None) as fresh:
+                        self.assertEqual(await receive(fresh), restored)
+                    # Replacing only the API cannot prove the previous result belongs to its session.
+                    from contextlib import redirect_stdout
+                    from io import StringIO
+                    from misc.developer_api_client import View
+
+                    output = StringIO()
+                    with redirect_stdout(output):
+                        view = View()
+                        seen = set()
+                        for message in (confirmed, restored, restored):
+                            view.update(message, seen)
+                        view.update(restored, set())  # First snapshot after a reconnect.
+                    lines = output.getvalue().splitlines()
+                    self.assertEqual(sum(line.startswith("confirmed snapshot ") for line in lines), 2)
+                    self.assertEqual(sum(line.startswith(f"confirmed {confirmed['play_id']} ") for line in lines), 1)
+                self.assertTrue(await asyncio.to_thread(server.stop, 5))
+                server = DeveloperApiServer(0)
+                state = w._developer_api_state = DeveloperApiState(server)
+                server.start(state.initial())
+                async with asyncio.timeout(5):
+                    while not server.bound_port:
+                        await asyncio.sleep(.01)
+                    url = f"ws://127.0.0.1:{server.bound_port}/api/v1?topics=result"
+                    async with connect(url, proxy=None) as restarted:
+                        self.assertEqual((await receive(restarted))["data"]["status"], "inactive")
+                        self._tick(w, detect_mode.result)
+                        unavailable = await receive(restarted)
+                        self.assertEqual(unavailable["data"]["status"], "unavailable")
+                        self.assertNotEqual(unavailable["session_id"], restored["session_id"])
+                        self.assertIsNone(unavailable["play_id"])
+                    self.assertEqual(self._result_count(), 1)
+            finally:
+                self.assertTrue(await asyncio.to_thread(server.stop, 5))
+
+        asyncio.run(check())
+
     def test_lane_failure_three_ticks(self):
         w = self.window()
         w.random_lane_analysis.end_play.side_effect = OSError
