@@ -336,6 +336,115 @@ class ReviewProbes(unittest.TestCase):
 
         asyncio.run(check())
 
+    def _retry_result_fixture(self, api_enabled):
+        from misc.test_developer_api_state import Sink
+
+        for name in ("datetime", "time"):
+            guard = patch.object(gui, name)
+            self.addCleanup(guard.stop)
+            guard.start()
+        api_clock = patch("src.developer_api_state.monotonic", return_value=10.)
+        self.addCleanup(api_clock.stop)
+        clock = api_clock.start()
+        gui.time.monotonic.return_value = 10.
+        sink = Sink()
+        w = self._api_window(sink)
+        if not api_enabled:
+            w._developer_api_state = None
+        w.screen_reader.read_result_screen.side_effect = lambda: DetailedResult(None, self.row("Score"))
+
+        def tick(ms, mode=detect_mode.result, offset=800):
+            gui.datetime.datetime.now.return_value.timestamp.return_value = 1_700_000_000 + (offset + ms) / 1000
+            gui.time.monotonic.return_value = clock.return_value = 10 + ms / 1000
+            self._tick(w, mode)
+
+        return w, sink, tick
+
+    @staticmethod
+    def _confirmations(sink):
+        return [(event, options) for name, event, options in sink.messages
+                if name == "result" and event["data"]["status"] == "confirmed"]
+
+    def _check_result_retry(self, *, api_enabled, offset, succeeds_in_init=False):
+        w, sink, tick_at = self._retry_result_fixture(api_enabled)
+
+        def tick(ms, mode=detect_mode.result):
+            tick_at(ms, mode, offset)
+
+        original_id = sink.last("play")["play_id"]
+        tick(0)
+        with patch.object(self.db.database, "insert_result", side_effect=OSError("synthetic first save")):
+            tick(100)
+        self.assertEqual(len(w._pending_saves), 1)
+        delay, retry = gui.QTimer.singleShot.call_args.args
+        self.assertEqual(delay, 1000)
+        if succeeds_in_init:
+            # An init frame just before the timer fires, e.g. a capture
+            # frame classification miss while the save is already queued.
+            for ms in range(200, 1000, 100):
+                tick(ms)
+            tick(1000, detect_mode.init)
+            gui.time.monotonic.return_value += .1
+            retry()
+            self.assertTrue(w._result_screen_handled)
+        else:
+            tick(200, detect_mode.init)
+            for ms in range(300, 1200, 100):
+                tick(ms)
+            retry()
+        tick(1200)
+        tick(1300)
+        self.assertFalse(w._pending_saves)
+        confirms = self._confirmations(sink)
+        if api_enabled:
+            self.assertEqual({m["play_id"] for m, _ in confirms}, {original_id})
+            with self.subTest("API"):
+                self.assertEqual(len({m["data"]["confirmation_sequence"] for m, _ in confirms}), 1)
+        with self.subTest("SQLite"):
+            self.assertEqual(self._result_count(), 1)
+            self.assertEqual(sum(r.detect_mode == detect_mode.play for r in self.db.results), 1)
+
+    def test_result_retry_across_second_and_short_init(self):
+        self._check_result_retry(api_enabled=True, offset=800)
+
+    def test_result_retry_within_same_second(self):
+        self._check_result_retry(api_enabled=True, offset=100)
+
+    def test_result_retry_without_api(self):
+        self._check_result_retry(api_enabled=False, offset=800)
+
+    def test_result_retry_succeeds_while_init(self):
+        self._check_result_retry(api_enabled=False, offset=800, succeeds_in_init=True)
+
+    def test_same_score_for_next_play_is_distinct_from_late_retry(self):
+        w, sink, tick = self._retry_result_fixture(True)
+        one = sink.last("play")["play_id"]
+        tick(0)
+        with patch.object(self.db.database, "insert_result", side_effect=OSError("synthetic first save")):
+            tick(100)
+        _, retry = gui.QTimer.singleShot.call_args.args
+        tick(200, detect_mode.init)
+        # The next play can finish before a manual retry of the old result.
+        tick(300, detect_mode.play)
+        two = sink.last("play")["play_id"]
+        self.assertNotEqual(one, two)
+        w.screen_reader.read_play_screen.return_value = None
+        for ms in range(400, 60_000, 100):
+            tick(ms, detect_mode.play)
+        tick(60_000)
+        tick(60_100)
+        self.assertEqual(sink.last("result")["play_id"], two)
+        self.assertEqual(sink.last("result")["data"]["status"], "confirmed")
+        retry()
+        self.assertFalse(w._pending_saves)
+        confirms = self._confirmations(sink)
+        self.assertEqual([m["play_id"] for m, _ in confirms], [two, one])
+        self.assertFalse(confirms[0][1]["event_only"])
+        self.assertTrue(confirms[1][1]["event_only"])
+        self.assertEqual(self._result_count(), 2)
+        self.assertEqual({(r.title, r.score) for r in self.db.results if r.detect_mode == detect_mode.result},
+                         {("Score", 1500)})
+
     def test_lane_failure_three_ticks(self):
         w = self.window()
         w.random_lane_analysis.end_play.side_effect = OSError

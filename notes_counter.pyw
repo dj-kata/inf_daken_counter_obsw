@@ -753,6 +753,7 @@ class MainWindow(MainWindowUI):
         if target is None:
             return
 
+        self.__dict__.pop("_result_save_seen_at", None)
         if self.score_viewer is not None:
             self.score_viewer.close()
             self.score_viewer = None
@@ -1276,6 +1277,7 @@ class MainWindow(MainWindowUI):
             perf.finish("timer.interval", self._previous_tick)
             self._previous_tick = perf.start()
             if not self.obs_manager.is_capture_ready():
+                self.__dict__.pop("_result_save_seen_at", None)
                 if api:
                     api.frame(False)
                 return
@@ -1287,6 +1289,7 @@ class MainWindow(MainWindowUI):
                 self.obs_manager.screenshot()
                 sample = None
             if self.obs_manager.screen is None:
+                self.__dict__.pop("_result_save_seen_at", None)
                 if api:
                     api.frame(False)
                 return
@@ -1454,7 +1457,14 @@ class MainWindow(MainWindowUI):
 
         if trigger == 'result_start': # リザルト画面の先頭で実行
             self.result_pre = None # 1つ前の認識結果
-            self.result_timestamp = int(datetime.datetime.now().timestamp())
+            last_pending = self.__dict__.pop("_result_save_seen_at", None)
+            # A short classification miss is not a new save: preserve the
+            # original timestamp so the pending/saved guard still matches.
+            if not (old_mode == detect_mode.init and last_pending is not None
+                    and time.monotonic() - last_pending <= 1.0):
+                self.result_timestamp = int(datetime.datetime.now().timestamp())
+        elif new_mode != detect_mode.init:
+            self.__dict__.pop("_result_save_seen_at", None)
 
         # Enable the Spout callback before synchronous OBS scene operations.
         self.current_mode = new_mode
@@ -1974,6 +1984,7 @@ class MainWindow(MainWindowUI):
                 detail is not None and row.timestamp == self.result_timestamp
                 for row, detail in self._pending_saves.values()
             ):
+                self._result_save_seen_at = time.monotonic()
                 return False
 
             detailed_result = self.screen_reader.read_result_screen()
@@ -2019,6 +2030,9 @@ class MainWindow(MainWindowUI):
             status = self.result_database.persist_one(result)
         except Exception:
             self._pending_saves[key] = (result, detail)
+            if (detail is not None and self.current_mode == detect_mode.result
+                    and result.timestamp == self.result_timestamp):
+                self._result_save_seen_at = time.monotonic()
             self._retry_action.setVisible(True)
             self.statusBar().showMessage("記録が未保存です。メニューから再試行できます")
             if attempt < 2:
@@ -2038,9 +2052,11 @@ class MainWindow(MainWindowUI):
         self._retry_action.setVisible(bool(self._pending_saves))
         if status == "rejected":
             return
-        current = (detail is not None and self.current_mode == detect_mode.result
-                   and result.timestamp == self.result_timestamp)
-        if current:
+        same_result = detail is not None and result.timestamp == self.result_timestamp
+        current = same_result and self.current_mode == detect_mode.result
+        last_pending = self.__dict__.get("_result_save_seen_at")
+        if current or (same_result and self.current_mode == detect_mode.init and last_pending is not None
+                       and time.monotonic() - last_pending <= 1.0):
             self._set_result_screen_handled(True)
         if status != "saved":
             return
