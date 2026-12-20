@@ -2,19 +2,24 @@
 
 from pathlib import Path
 import tempfile
+import threading
+import types
 import unittest
 from unittest.mock import Mock, patch
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QEventLoop, QTimer
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from src.config import Config
 from src.obs_dialog import OBSControlDialog
+from misc import test_obs_connection_settings
 
 
 class CaptureSettingsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+        test_obs_connection_settings.OBSConnectionSettingsTests.setUpClass()
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -26,8 +31,9 @@ class CaptureSettingsTests(unittest.TestCase):
         self.config.language = language
         self.config.monitor_source_name = 'saved game source'
         self.config.spout_sender_name = 'game sender'
-        with patch.object(OBSControlDialog, 'update_scene_list'):
-            dialog = OBSControlDialog(self.config, Mock())
+        manager = test_obs_connection_settings.OBSConnectionSettingsTests.module.OBSWebSocketManager()
+        self.assertTrue(manager.set_config(self.config))
+        dialog = OBSControlDialog(self.config, manager)
         self.addCleanup(dialog.deleteLater)
         return dialog
 
@@ -96,12 +102,61 @@ class CaptureSettingsTests(unittest.TestCase):
 
     def test_obs_monitor_clear_updates_display(self):
         dialog = self.dialog('obs_websocket')
-        from PySide6.QtWidgets import QMessageBox
         with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes), \
                 patch.object(QMessageBox, 'information'):
             dialog.clear_monitor_source()
         self.assertEqual(self.config.monitor_source_name, '')
         self.assertEqual(dialog.monitor_label.text(), dialog.ui.obs.target_source_not_set)
+
+    def test_manual_reconnect_keeps_dialog_responsive(self):
+        dialog = self.dialog('direct_window_legacy')
+        module = test_obs_connection_settings.OBSConnectionSettingsTests.module
+        manager = dialog.obs_manager
+        entered, release = threading.Event(), threading.Event()
+        client = Mock()
+        client.get_scene_list.return_value = types.SimpleNamespace(scenes=[{'sceneName': 'Game'}])
+        client.get_scene_item_list.return_value = types.SimpleNamespace(scene_items=[])
+        client.get_scene_collection_list.return_value = types.SimpleNamespace(scene_collections=[])
+
+        def version():
+            entered.set()
+            if not release.wait(3):
+                raise AssertionError("test did not release version check")
+
+        client.get_version.side_effect = version
+        dialog.show()
+        dialog.websocket_port_spin.setValue(4455)
+        with (
+            patch.object(module, "OBSWS_AVAILABLE", True),
+            patch.object(module, "ReqClient", return_value=client) as create,
+            patch.object(QMessageBox, "information") as information,
+        ):
+            try:
+                dialog.reconnect_button.click()
+                self.assertTrue(entered.wait(2))
+                self.assertFalse(dialog.reconnect_button.isEnabled())
+                self.assertIsNone(manager.client)
+
+                # The GUI event loop runs while the network call is still blocked.
+                gui = QEventLoop()
+                QTimer.singleShot(0, gui.quit)
+                gui.exec()
+                self.assertFalse(release.is_set())
+                self.assertFalse(dialog.reconnect_button.isEnabled())
+
+                completed = QEventLoop()
+                manager.manual_reconnect_finished.connect(completed.quit)
+                QTimer.singleShot(3000, completed.quit)
+                release.set()
+                completed.exec()
+                self.assertTrue(dialog.reconnect_button.isEnabled())
+                information.assert_called_once()
+                self.assertEqual(dialog.switch_scene_combo.currentText(), "Game")
+                self.assertEqual(create.call_args.kwargs["port"], 4455)
+            finally:
+                release.set()
+                dialog.close()
+                self.assertTrue(manager.stop_monitor(timeout=3))
 
 
 if __name__ == '__main__':

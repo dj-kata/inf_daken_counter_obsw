@@ -1,6 +1,5 @@
 import time
 import threading
-import traceback
 import functools
 from html import escape
 from typing import Callable, Optional, List, Dict, Any
@@ -26,11 +25,12 @@ def _require_connection(func):
     """OBS接続が必要なメソッド用デコレータ"""
     @functools.wraps(func)
     def wrapper(self, *args, **kwargs):
-        if not self.is_connected or not self.client:
+        client = self._current_client()
+        if client is None:
             logger.warning(f"OBS not connected (calling {func.__name__})")
             return None
         try:
-            return func(self, *args, **kwargs)
+            return func(self, client, *args, **kwargs)
         except Exception as e:
             logger.error(f"Failed to {func.__name__}: {e}")
             return None
@@ -56,6 +56,7 @@ class OBSWebSocketManager(QObject):
     """
     
     # Qtシグナル定義
+    manual_reconnect_finished = Signal(bool)
     connection_changed = Signal(bool, str)  # (is_connected, message)
     
     def __init__(self):
@@ -75,6 +76,15 @@ class OBSWebSocketManager(QObject):
         self.monitor_thread: Optional[threading.Thread] = None
         self.monitor_running = False
         self.stop_event = threading.Event()
+        self._wake_monitor = threading.Event()
+        self._state_lock = threading.RLock()
+        self._attempt_lock = threading.Lock()
+        self._generation = 0
+        self._configured_target = None
+        self._client_target = None
+        self._client_generation = None
+        self._manual_reconnect = False
+        self._setup_reconnect = False
         
         # 画面サイズ設定
         self.picw = 1920
@@ -89,8 +99,11 @@ class OBSWebSocketManager(QObject):
     
     def set_config(self, config: Config):
         """設定をセット"""
-        self.config = config
-        self.ui = load_ui_text(config)
+        ui = load_ui_text(config)
+        with self._state_lock:
+            self.config = config
+            self.ui = ui
+            self._refresh_connection_target()
         if not self.is_spout_capture() and not self.spout_capture.stop(timeout=0):
             logger.warning("Spout停止未完了。設定変更を保留します")
             return False
@@ -162,21 +175,124 @@ class OBSWebSocketManager(QObject):
             return self.spout_capture.get_latest_frame() is not None
         return self.is_connected and self.is_monitor_source_configured()
     
-    def connect(self, force: bool = False):
-        """OBSに接続。force時は初回設定用に制御ルール未登録でも接続する。"""
-        integration_enabled = bool(
-            self.config
-            and getattr(self.config, "obs_websocket_enabled", True)
-        )
-        if not integration_enabled or (not force and not self.uses_obs_websocket()):
-            self.stop_monitor()
-            if self.client:
-                try:
-                    self.client.disconnect()
-                except:
-                    pass
-                self.client = None
+    def set_connection_settings(self, config, *, enabled, host, port, password, scene_collection=None):
+        """OBS設定をまとめて反映し、進行中の旧設定の試行を無効化する。"""
+        with self._state_lock:
+            config.obs_websocket_enabled = enabled
+            config.websocket_host = host
+            config.websocket_port = port
+            config.websocket_password = password
+            if scene_collection is not None:
+                config.obs_scene_collection = scene_collection
+            self._refresh_connection_target()
+
+    def _connection_target(self):
+        config = self.config
+        if config is None or not getattr(config, "obs_websocket_enabled", True):
+            return None
+        return (config.websocket_host, config.websocket_port, config.websocket_password)
+
+    def _refresh_connection_target(self):
+        target = self._connection_target()
+        if target != self._configured_target:
+            self._configured_target = target
+            if target is None:
+                self._setup_reconnect = False
+            self._generation += 1
             self.is_connected = False
+            self._scene_collection_applied = False
+            self._wake_monitor.set()
+
+    def _current_client(self):
+        with self._state_lock:
+            if (self.is_connected and not self.stop_event.is_set()
+                    and self._client_generation == self._generation
+                    and self._client_target == self._connection_target()):
+                return self.client
+            return None
+
+    def _detach_client(self):
+        """接続を公開状態から外す。呼び出し側がロック外で切断する。"""
+        client = self.client
+        self.client = None
+        self._client_target = None
+        self._client_generation = None
+        self.is_connected = False
+        return client
+
+    @staticmethod
+    def _close_client(client):
+        if client is not None:
+            try:
+                client.disconnect()
+            except Exception as e:
+                logger.debug("OBS disconnect failed: %s", type(e).__name__)
+
+    def _connection_attempt(self, *, force, background, expected_generation=None, report_failure=False):
+        """候補を検証してから公開する。ネットワークI/O中は状態ロックを保持しない。"""
+        if not self._attempt_lock.acquire(blocking=False):
+            return "busy"
+        candidate = None
+        try:
+            with self._state_lock:
+                target = self._connection_target()
+                generation = self._generation
+                if (target is None or self.stop_event.is_set()
+                        or (expected_generation is not None and generation != expected_generation)
+                        or (not force and not self.uses_obs_websocket())):
+                    return "stale"
+                old_client = self._detach_client()
+            self._close_client(old_client)
+
+            host, port, password = target
+            with self._state_lock:
+                if not self._attempt_is_current(target, generation, force):
+                    return "stale"
+            try:
+                candidate = ReqClient(host=host, port=port, password=password, timeout=5)
+                with self._state_lock:
+                    if not self._attempt_is_current(target, generation, force):
+                        return "stale"
+                candidate.get_version()
+            except Exception as e:
+                with self._state_lock:
+                    if not self._attempt_is_current(target, generation, force):
+                        return "stale"
+                    if not background or report_failure:
+                        self._emit_status(
+                            f"{self.ui.obs.status_connection_failed}: {type(e).__name__}", False)
+                    logger.debug("OBS WebSocket connection failed: %s", type(e).__name__)
+                return "failed"
+
+            with self._state_lock:
+                if not self._attempt_is_current(target, generation, force):
+                    return "stale"
+                self.client, candidate = candidate, None
+                self._client_target = target
+                self._client_generation = generation
+                self.is_connected = True
+                label = self.ui.obs.status_reconnected if background else self.ui.obs.status_connected
+                self._emit_status(f"{label} ({host}:{port})", True)
+
+            self._apply_scene_collection()
+            return "connected"
+        finally:
+            self._close_client(candidate)
+            self._attempt_lock.release()
+
+    def _attempt_is_current(self, target, generation, force):
+        return (generation == self._generation and not self.stop_event.is_set()
+                and target == self._connection_target()
+                and (force or self.uses_obs_websocket()))
+
+    def connect(self, force: bool = False):
+        """起動時の接続。監視中の通常接続は監視側に任せる。"""
+        target = self._connection_target()
+        if target is None or (not force and not self.uses_obs_websocket()):
+            if self.stop_monitor(timeout=0):
+                with self._state_lock:
+                    client = self._detach_client()
+                self._close_client(client)
             capture_mode = self.ui.obs.websocket_disabled
             if self.is_spout_capture():
                 capture_mode = "Spout取得モード"
@@ -188,64 +304,40 @@ class OBSWebSocketManager(QObject):
         if not OBSWS_AVAILABLE:
             self._emit_status("obsws_python がインストールされていません", False)
             return False
-        
-        if not self.config:
-            self._emit_status(self.ui.obs.not_configured, False)
-            return False
-        
-        try:
-            # 既存の接続を切断
-            if self.client:
-                try:
-                    self.client.disconnect()
-                except:
-                    pass
-                self.client = None
-            
-            # 新しい接続を確立
-            logger.info(f"Connecting to OBS WebSocket: {self.config.websocket_host}:{self.config.websocket_port}")
-            
-            self.client = ReqClient(
-                host=self.config.websocket_host,
-                port=self.config.websocket_port,
-                password=self.config.websocket_password,
-                timeout=5
-            )
-            
-            # 接続テスト
-            self.client.get_version()
-            
-            self.is_connected = True
-            self._emit_status(f"{self.ui.obs.status_connected} ({self.config.websocket_host}:{self.config.websocket_port})", True)
 
-            # 起動時シーンコレクション切り替え
-            self._apply_scene_collection()
+        with self._state_lock:
+            if self.monitor_thread is not None and self.monitor_thread.is_alive():
+                if not self.monitor_running and (force or self.auto_reconnect):
+                    # 停止中のワーカーが残っていれば、新規作成せず最新設定で再開する。
+                    self.start_monitor()
+                return self._current_client() is not None
+            self.stop_event.clear()
+            if force:
+                self._setup_reconnect = True
 
-            # 接続監視スレッドを開始
-            self.start_monitor()
-
-            return True
-            
-        except Exception as e:
-            self.is_connected = False
-            if self.client:
-                self.client.disconnect()
-                self.client = None
-            error_msg = f"{self.ui.obs.status_connection_failed}: {str(e)}"
-            self._emit_status(error_msg, False)
-            logger.error(f"OBS WebSocket connection failed: {e}")
-            
-            # 自動再接続が有効な場合は監視スレッドを開始
-            if self.auto_reconnect:
+        result = self._connection_attempt(force=force, background=False)
+        if result == "connected" or (result == "failed" and self.auto_reconnect):
+            if not self.stop_event.is_set():
                 self.start_monitor()
-            
-            return False
-    
+        return result == "connected"
+
+    def request_reconnect(self):
+        """画面からの手動接続も監視スレッドに任せ、試行を重複させない。"""
+        with self._state_lock:
+            if not OBSWS_AVAILABLE or self._connection_target() is None:
+                return False
+            self._generation += 1
+            self.is_connected = False
+            self._scene_collection_applied = False
+            self._manual_reconnect = True
+            self._setup_reconnect = True
+            self.start_monitor()
+            self._wake_monitor.set()
+            return True
+
     def disconnect(self, timeout=0.1):
         """OBSから切断"""
         logger.info("Disconnecting from OBS WebSocket")
-        
-        # 監視スレッドを停止
         if not self.stop_monitor(timeout=timeout):
             return False
 
@@ -253,154 +345,124 @@ class OBSWebSocketManager(QObject):
             return False
         if self.direct_capture and hasattr(self.direct_capture, "close"):
             self.direct_capture.close()
-        
-        # 接続を切断
-        if self.client:
-            try:
-                self.client.disconnect()
-            except:
-                pass
-            self.client = None
 
-        self.is_connected = False
-        self._scene_collection_applied = False
+        with self._state_lock:
+            client = self._detach_client()
+            self._scene_collection_applied = False
+        self._close_client(client)
         self._emit_status(self.ui.obs.status_disconnected, False)
         return True
-    
+
     def start_monitor(self):
         """接続監視スレッドを開始"""
-        if self.monitor_running:
-            return
-        
-        self.monitor_running = True
-        self.stop_event.clear()
-        
-        self.monitor_thread = threading.Thread(
-            target=self._monitor_connection,
-            daemon=True,
-            name="OBSMonitorThread"
-        )
-        self.monitor_thread.start()
-        
-        logger.info("Connection monitor thread started")
-    
+        with self._state_lock:
+            self.monitor_running = True
+            self.stop_event.clear()
+            if self.monitor_thread is not None and self.monitor_thread.is_alive():
+                self._wake_monitor.set()
+                return
+            self.monitor_thread = threading.Thread(
+                target=self._monitor_connection, daemon=True, name="OBSMonitorThread")
+            self.monitor_thread.start()
+            logger.info("Connection monitor thread started")
+
     def stop_monitor(self, timeout=0.1):
         """接続監視スレッドを停止"""
-        self.monitor_running = False
-        self.stop_event.set()
-
-        thread = self.monitor_thread
+        with self._state_lock:
+            self.monitor_running = False
+            self.stop_event.set()
+            self._wake_monitor.set()
+            self._generation += 1
+            self.is_connected = False
+            self._manual_reconnect = False
+            self._setup_reconnect = False
+            thread = self.monitor_thread
         if thread and thread is not threading.current_thread():
-            # 接続APIのタイムアウト中はQtイベントループを塞がず、呼び出し側で再確認する。
             thread.join(timeout=timeout)
             if thread.is_alive():
                 logger.warning("OBS接続監視スレッドの停止を待機しています")
                 return False
-        self.monitor_thread = None
-        logger.info("Connection monitor thread stopped")
-        return True
+        with self._state_lock:
+            if self.monitor_thread is thread:
+                self.monitor_thread = None
+        return not self._attempt_lock.locked()
 
     def is_monitor_stopped(self):
-        thread = self.monitor_thread
-        if thread is not None and not thread.is_alive():
-            self.monitor_thread = None
-            thread = None
-        return thread is None
-    
+        with self._state_lock:
+            return (not self._attempt_lock.locked()
+                    and (self.monitor_thread is None or not self.monitor_thread.is_alive()))
+
     def _monitor_connection(self):
-        """
-        接続監視ループ（バックグラウンドスレッド）
-        
-        機能:
-        1. 定期的に接続状態をチェック
-        2. 切断を検出したら自動再接続を試みる
-        """
         consecutive_failures = 0
-        check_interval = 2.0  # 接続確認間隔（秒）
-        
-        while self.monitor_running and not self.stop_event.is_set():
-            try:
-                # 設定チェック
-                if not self.config:
-                    if self.stop_event.wait(check_interval):
-                        break
-                    continue
-                
-                # 接続状態チェック
-                if self.is_connected and self.client:
-                    # 接続中の場合、pingして確認
-                    try:
-                        self.client.get_version()
-                        consecutive_failures = 0  # 成功したらカウンタリセット
-                        
-                    except Exception as e:
-                        # 接続が切れた
-                        logger.warning(f"OBS connection lost: {e}")
-                        self.is_connected = False
-                        self.client = None
+        observed_generation = None
+        check_interval = 2.0
+        while True:
+            with self._state_lock:
+                self._wake_monitor.clear()
+                generation = self._generation
+                if observed_generation != generation:
+                    observed_generation = generation
+                    consecutive_failures = 0
+                current_client = self._current_client()
+                obsolete_client = self._detach_client() if current_client is None else None
+                stopping = not self.monitor_running or self.stop_event.is_set()
+                manual = self._manual_reconnect
+                setup = self._setup_reconnect
+                retry = (OBSWS_AVAILABLE and self.auto_reconnect
+                         and self._connection_target() is not None
+                         and (setup or self.uses_obs_websocket()))
+            self._close_client(obsolete_client)
+            if stopping:
+                # A request arriving while close() is running can reuse this worker.
+                with self._state_lock:
+                    if self.monitor_running and not self.stop_event.is_set():
+                        continue
+                    logger.info("Monitor thread terminated")
+                    self.monitor_thread = None
+                    return
+
+            wait = check_interval
+            if current_client is not None:
+                try:
+                    current_client.get_version()
+                    consecutive_failures = 0
+                except Exception as e:
+                    with self._state_lock:
+                        if self._current_client() is not current_client:
+                            continue
+                        self._detach_client()
                         self._emit_status(self.ui.obs.status_lost, False)
-                        consecutive_failures += 1
-                
+                    self._close_client(current_client)
+                    logger.warning("OBS connection lost: %s", type(e).__name__)
+                    consecutive_failures += 1
+            elif manual or retry:
+                limit = self.max_reconnect_attempts
+                if not manual and limit > 0 and consecutive_failures >= limit:
+                    with self._state_lock:
+                        if generation == self._generation:
+                            self._emit_status(f"{self.ui.obs.status_reconnect_failed}（{limit}回試行）", False)
                 else:
-                    # 未接続の場合、自動再接続を試みる
-                    if self.auto_reconnect:
-                        # 最大再接続試行回数チェック
-                        if self.max_reconnect_attempts > 0 and consecutive_failures >= self.max_reconnect_attempts:
-                            logger.error(f"Max reconnection attempts reached: {self.max_reconnect_attempts}")
-                            self._emit_status(f"{self.ui.obs.status_reconnect_failed}（{self.max_reconnect_attempts}回試行）", False)
-                            if self.stop_event.wait(check_interval):
-                                break
+                    with self._state_lock:
+                        if generation != self._generation:
                             continue
-                        
-                        # 再接続試行
-                        # logger.info(f"Attempting to reconnect to OBS... (attempt {consecutive_failures + 1})")
                         self._emit_status(f"{self.ui.obs.status_reconnecting} ({consecutive_failures + 1}回目)", False)
-                        
-                        try:
-                            self.client = ReqClient(
-                                host=self.config.websocket_host,
-                                port=self.config.websocket_port,
-                                password=self.config.websocket_password,
-                                timeout=5
-                            )
-                            
-                            # 接続テスト
-                            self.client.get_version()
-
-                            if self.stop_event.is_set():
-                                self.client = None
-                                break
-                            
-                            # 成功
-                            self.is_connected = True
-                            self._emit_status(f"{self.ui.obs.status_reconnected} ({self.config.websocket_host}:{self.config.websocket_port})", True)
-                            logger.info("OBS reconnection successful")
-                            consecutive_failures = 0
-
-                            # 起動時シーンコレクション切り替え（未適用の場合のみ）
-                            self._apply_scene_collection()
-                            
-                        except Exception as e:
-                            # 再接続失敗
-                            self.is_connected = False
-                            self.client = None
-                            consecutive_failures += 1
-                            # logger.debug(f"Reconnection failed: {e}")
-                            
-                            # 次の再接続まで待機
-                            if self.stop_event.wait(self.reconnect_interval):
-                                break
+                    result = self._connection_attempt(
+                        force=manual or setup, background=True, expected_generation=generation,
+                        report_failure=manual)
+                    with self._state_lock:
+                        if generation != self._generation:
                             continue
-                
-            except Exception as e:
-                logger.error(f"Monitor thread error: {e}\n{traceback.format_exc()}")
-            
-            # 次のチェックまで待機
-            if self.stop_event.wait(check_interval):
-                break
-        
-        logger.info("Monitor thread terminated")
-    
+                        if manual and result != "busy":
+                            self._manual_reconnect = False
+                            if not self.stop_event.is_set():
+                                self.manual_reconnect_finished.emit(result == "connected")
+                    if result == "connected":
+                        consecutive_failures = 0
+                    elif result == "failed":
+                        consecutive_failures += 1
+                        wait = self.reconnect_interval
+            self._wake_monitor.wait(wait)
+
     def _emit_status(self, message: str, is_connected: bool):
         """接続状態変化を通知"""
         self.is_connected = is_connected
@@ -428,6 +490,8 @@ class OBSWebSocketManager(QObject):
             tuple[str, bool]: (ステータスメッセージ, 正常状態かどうか)
                 正常状態 = OBS接続済み かつ 監視対象ソース設定済み
         """
+        with self._state_lock:
+            target = self._client_target if self._current_client() is not None else None
         if not self.config:
             return self.ui.obs.not_configured, False
         elif self.is_spout_capture() and not self.is_obs_control_enabled():
@@ -435,9 +499,9 @@ class OBSWebSocketManager(QObject):
             return f'{spout_status} / OBS制御: -', spout_ready
         elif self.is_spout_capture() and self.is_obs_control_enabled():
             spout_status, spout_ready = self._spout_capture_status()
-            if not self.is_connected:
+            if target is None:
                 return f'{spout_status} / OBS制御: {self._status_span("未接続", "error")}', False
-            return f'{spout_status} / OBS制御: {self._status_span("接続中", "success")} ({self.config.websocket_host}:{self.config.websocket_port})', spout_ready
+            return f'{spout_status} / OBS制御: {self._status_span("接続中", "success")} ({target[0]}:{target[1]})', spout_ready
         elif self.is_direct_capture() and not self.is_obs_control_enabled():
             self._probe_direct_capture_if_needed()
             direct_status, direct_ready = self._direct_capture_status()
@@ -445,19 +509,19 @@ class OBSWebSocketManager(QObject):
         elif self.is_direct_capture() and self.is_obs_control_enabled():
             self._probe_direct_capture_if_needed()
             direct_status, direct_ready = self._direct_capture_status()
-            if not self.is_connected:
+            if target is None:
                 return f'{direct_status} / OBS制御: {self._status_span("未接続", "error")}', False
-            return f'{direct_status} / OBS制御: {self._status_span("接続中", "success")} ({self.config.websocket_host}:{self.config.websocket_port})', direct_ready
+            return f'{direct_status} / OBS制御: {self._status_span("接続中", "success")} ({target[0]}:{target[1]})', direct_ready
         elif not getattr(self.config, "obs_websocket_enabled", True):
             return self.ui.obs.websocket_disabled, False
         elif not OBSWS_AVAILABLE:
             return "obsws_python がインストールされていません", False
-        elif not self.is_connected:
+        elif target is None:
             return f"OBS WebSocket: {self.ui.obs.not_connected}", False
         elif not self.is_monitor_source_configured():
             return f"OBS WebSocket: {self.ui.obs.no_source}", False
         else:
-            return f"OBS WebSocket: {self.ui.obs.connected} ({self.config.websocket_host}:{self.config.websocket_port})", True
+            return f"OBS WebSocket: {self.ui.obs.connected} ({target[0]}:{target[1]})", True
 
     def compact_status_message(self, status_message: str) -> str:
         """詳細な状態メッセージから、メイン画面では冗長な接続先を除く。"""
@@ -541,7 +605,7 @@ class OBSWebSocketManager(QObject):
         }
     
     @_require_connection
-    def send_command(self, command_name: str, **kwargs):
+    def send_command(self, client, command_name: str, **kwargs):
         """
         OBSにコマンドを送信（汎用メソッド）
 
@@ -552,51 +616,57 @@ class OBSWebSocketManager(QObject):
         Returns:
             コマンドの実行結果、またはエラー時はNone
         """
-        method = getattr(self.client, command_name)
+        method = getattr(client, command_name)
         result = method(**kwargs)
         logger.debug(f"OBS command executed: {command_name}")
         return result
     
     @_require_connection
-    def get_scene_list(self) -> List[Dict]:
+    def get_scene_list(self, client) -> List[Dict]:
         """シーン一覧を取得"""
-        res = self.client.get_scene_list()
+        res = client.get_scene_list()
         return res.scenes
 
     @_require_connection
-    def get_scene_collection_list(self) -> List[str]:
+    def get_scene_collection_list(self, client) -> List[str]:
         """シーンコレクション一覧を取得"""
-        res = self.client.get_scene_collection_list()
+        res = client.get_scene_collection_list()
         return res.scene_collections
 
     @_require_connection
-    def set_scene_collection(self, name: str) -> bool:
+    def set_scene_collection(self, client, name: str) -> bool:
         """シーンコレクションを切り替え"""
-        self.client.set_current_scene_collection(name)
+        client.set_current_scene_collection(name)
         logger.info(f"シーンコレクションを切り替えました: {name}")
         return True
 
     def _apply_scene_collection(self):
-        """起動時に設定されたシーンコレクションへ切り替え（未適用の場合のみ）"""
-        if self._scene_collection_applied:
-            return
-        if not self.config or not self.config.obs_scene_collection:
-            return
+        """現在の接続にだけ起動時シーンコレクションを適用する。"""
+        with self._state_lock:
+            client = self._current_client()
+            if client is None or self._scene_collection_applied:
+                return
+            name = self.config.obs_scene_collection
+            if not name:
+                return
         try:
-            self.set_scene_collection(self.config.obs_scene_collection)
-            self._scene_collection_applied = True
-            logger.info(f"起動時シーンコレクション適用: {self.config.obs_scene_collection}")
+            client.set_current_scene_collection(name)
         except Exception as e:
-            logger.error(f"起動時シーンコレクション切り替えエラー: {e}")
+            logger.error("起動時シーンコレクション切り替えエラー: %s", type(e).__name__)
+        else:
+            with self._state_lock:
+                if self._current_client() is client:
+                    self._scene_collection_applied = True
+            logger.info("起動時シーンコレクション適用: %s", name)
 
     @_require_connection
-    def get_source_list(self, scene: str) -> List[str]:
+    def get_source_list(self, client, scene: str) -> List[str]:
         """指定シーンのソース一覧を取得"""
         ret = []
-        allitem = self.client.get_scene_item_list(scene).scene_items
+        allitem = client.get_scene_item_list(scene).scene_items
         for x in allitem:
             if x['isGroup']:
-                grp = self.client.get_group_scene_item_list(x['sourceName']).scene_items
+                grp = client.get_group_scene_item_list(x['sourceName']).scene_items
                 for y in grp:
                     ret.append(y['sourceName'])
             ret.append(x['sourceName'])
@@ -604,15 +674,15 @@ class OBSWebSocketManager(QObject):
         return ret
 
     @_require_connection
-    def change_scene(self, name: str):
+    def change_scene(self, client, name: str):
         """シーンを変更"""
-        self.client.set_current_program_scene(name)
+        client.set_current_program_scene(name)
         return True
 
     @_require_connection
-    def change_text(self, source: str, text: str):
+    def change_text(self, client, source: str, text: str):
         """テキストソースを変更"""
-        self.client.set_input_settings(source, {'text': text}, True)
+        client.set_input_settings(source, {'text': text}, True)
         return True
     
     @perf.timed
@@ -662,7 +732,7 @@ class OBSWebSocketManager(QObject):
             self.screen = None
     
     @_require_connection
-    def save_screenshot_dst(self, source: str, dst: str, disable_wh:bool=False) -> bool:
+    def save_screenshot_dst(self, client, source: str, dst: str, disable_wh:bool=False) -> bool:
         """スクリーンショットを保存"""
         if disable_wh:
             picw = None
@@ -670,34 +740,34 @@ class OBSWebSocketManager(QObject):
         else:
             picw = self.picw
             pich = self.pich
-        self.client.save_source_screenshot(
+        client.save_source_screenshot(
             source, 'png', dst,
             picw, pich, 100
         )
         return True
 
     @_require_connection
-    def enable_source(self, scenename: str, sourceid: int):
+    def enable_source(self, client, scenename: str, sourceid: int):
         """ソースを有効化"""
-        self.client.set_scene_item_enabled(scenename, sourceid, enabled=True)
+        client.set_scene_item_enabled(scenename, sourceid, enabled=True)
         return True
 
     @_require_connection
-    def disable_source(self, scenename: str, sourceid: int):
+    def disable_source(self, client, scenename: str, sourceid: int):
         """ソースを無効化"""
-        self.client.set_scene_item_enabled(scenename, sourceid, enabled=False)
+        client.set_scene_item_enabled(scenename, sourceid, enabled=False)
         return True
 
     @_require_connection
-    def search_itemid(self, scene: str, target: str) -> tuple[str, Optional[int]]:
+    def search_itemid(self, client, scene: str, target: str) -> tuple[str, Optional[int]]:
         """ソースのIDを検索"""
         ret = scene, None
-        allitem = self.client.get_scene_item_list(scene).scene_items
+        allitem = client.get_scene_item_list(scene).scene_items
         for x in allitem:
             if x['sourceName'] == target:
                 ret = scene, x['sceneItemId']
             if x['isGroup']:
-                grp = self.client.get_group_scene_item_list(x['sourceName']).scene_items
+                grp = client.get_group_scene_item_list(x['sourceName']).scene_items
                 for y in grp:
                     if y['sourceName'] == target:
                         ret = x['sourceName'], y['sceneItemId']
