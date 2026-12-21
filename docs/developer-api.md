@@ -109,7 +109,7 @@ API v1はIPv4ループバック限定、読み取り専用、認証なしです�
 ### result
 
 ```json
-{"version":1,"type":"result","session_id":"e381e810","play_id":"e381e810-42","sequence":12,"timestamp_ms":1797734500000,"data":{"status":"confirmed","music":{"title":"サンプル曲","style":"SP","difficulty":"ANOTHER","level":12,"notes":2000,"source":"result"},"judge":{"pg":1440,"gr":390,"gd":85,"bd":10,"pr":8,"cb":6},"ex_score":3270,"bp":18,"lamp":"hard","option":{"arrange":"RANDOM","battle":false,"gauge":null,"assist":null,"flip":null,"allscratch":false,"regularspeed":false},"dead":false,"previous":{"ex_score":3200,"bp":22,"lamp":"clear"},"chart_changed":false,"confirmation_sequence":12}}
+{"version":1,"type":"result","session_id":"e381e810","play_id":"e381e810-42","sequence":12,"timestamp_ms":1797734500000,"data":{"status":"confirmed","music":{"title":"サンプル曲","style":"SP","difficulty":"ANOTHER","level":12,"notes":2000,"source":"result"},"judge":{"pg":1440,"gr":390,"gd":158,"bd":10,"pr":8,"cb":12},"ex_score":3270,"bp":18,"lamp":"hard","option":{"arrange":"RANDOM","battle":false,"gauge":null,"assist":null,"flip":null,"allscratch":false,"regularspeed":false},"dead":false,"previous":{"ex_score":3200,"bp":22,"lamp":"clear"},"chart_changed":false,"confirmation_sequence":12}}
 ```
 
 - status は pending（画面進入、未保存）、confirmed（保存成功）、inactive（画面離脱等）、unavailable（リザルト画面だが保存済みの値との対応を証明できない）。confirmed 以外の data の他の項目は null。未確定・不明値をゼロと同一視しないでください。
