@@ -370,7 +370,7 @@ class MainWindow(MainWindowUI):
         self.result_database.rival_manager = self.rival_manager
         self.rival_images = RivalImage.load_all(self.config.selected_account)
         self._broadcast_rival_images = []
-        self.screen_reader = ScreenReader()
+        self.screen_reader = ScreenReader(warm_result_hash=True)
         self.songinfo_update_finished.connect(self.on_songinfo_update_finished)
         
         # OBS接続マネージャーの初期化
@@ -1360,7 +1360,9 @@ class MainWindow(MainWindowUI):
             elif self.current_mode == detect_mode.play:
                 self.process_play_mode()
             elif self.current_mode == detect_mode.result:
-                self.process_result_mode()
+                # A cached Spout image after a capture outage is not a current result.
+                if not track_spout or capture_now < sample_at + CAPTURE_CONTINUITY_SECONDS:
+                    self.process_result_mode()
             elif self.current_mode == detect_mode.option:
                 self.process_option_mode()
 

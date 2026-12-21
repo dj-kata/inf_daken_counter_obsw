@@ -24,7 +24,7 @@ BASE = "3315dd21590a0289d879b4abc44fef5ab3277814"
 SUITE = (
     "misc.test_developer_api_transport", "misc.test_developer_api_state",
     "misc.test_developer_api_app_hooks", "misc.test_developer_api_config",
-    "misc.test_review_probes",
+    "misc.test_review_probes", "misc.test_result_hash_warmup",
 )
 
 

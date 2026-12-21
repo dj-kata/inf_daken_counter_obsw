@@ -618,6 +618,156 @@ class ReviewProbes(unittest.TestCase):
     def test_retry_cannot_extend_init_itself_past_one_second_after_tick_delay(self):
         self._check_tick_delay_before_init(1010, short_flicker_ms=1001)
 
+    def _warming_result_window(self, enabled):
+        from misc.test_result_hash_warmup import reader_method
+        from types import SimpleNamespace
+
+        w, sink, tick = self._retry_result_fixture(enabled)
+        ready = threading.Event()
+        reader = SimpleNamespace(_result_hash_ready=ready, screen=None)
+        recog = Mock()
+        recog.get_result.return_value = None
+        read = reader_method("read_result_screen", recog=recog)
+
+        def read_result():
+            previously = recog.get_result.call_count
+            reader.screen = w.obs_manager.screen
+            read(reader)
+            if recog.get_result.call_count > previously:
+                row = self.row("Score")
+                row.judge = Judge(pg=700, gr=100)
+                return DetailedResult(None, row)
+
+        w.screen_reader.read_result_screen.side_effect = read_result
+        w.obs_manager.is_spout_capture.return_value = True
+
+        def capture(ms, mode=detect_mode.result, *, new=True):
+            now_ns = (10_000 + ms) * 1_000_000
+            gui.time.perf_counter_ns.return_value = now_ns
+            if new:
+                w.obs_manager.capture_sample = (1, ms + 1)
+                w.obs_manager.capture_sample_completed_ns = now_ns
+                w.obs_manager.screen = object()
+            tick(ms, mode)
+
+        return w, sink, capture, ready, recog
+
+    def _finish_after_warmup(self, enabled):
+        w, sink, capture, ready, recog = self._warming_result_window(enabled)
+        original_id = sink.last("play")["play_id"]
+        for ms in range(0, 3800, 100):
+            capture(ms)
+        self.assertEqual(w.obs_manager.screenshot.call_count, 38)
+        recog.get_result.assert_not_called()
+        self.assertIsNone(w.result_pre)
+        self.assertEqual(self._result_count(), 0)
+        if enabled:
+            pending = sink.last("result")
+            self.assertEqual((pending["data"]["status"], pending["play_id"]), ("pending", original_id))
+        ready.set()
+        for ms in (3800, 3900, 4000):
+            capture(ms)
+        self.assertEqual(recog.get_result.call_count, 2)
+        self.assertEqual(self._result_count(), 1)
+        self.assertFalse(w._pending_saves)
+        if enabled:
+            confirms = [m for m, _ in self._confirmations(sink)]
+            self.assertEqual(len(confirms), 1)
+            self.assertEqual(confirms[0]["play_id"], original_id)
+            self.assertIsNotNone(confirms[0]["data"]["confirmation_sequence"])
+            self.assertEqual(confirms[0]["data"]["judge"]["pg"], 700)
+            self.assertEqual(confirms[0]["data"]["judge"]["gr"], 100)
+            self.assertEqual(confirms[0]["data"]["ex_score"], 1500)
+
+    def test_first_result_waits_without_losing_id(self):
+        self._finish_after_warmup(True)
+
+    def test_first_result_waits_and_saves_once_with_api_off(self):
+        self._finish_after_warmup(False)
+
+    def test_warmup_completion_does_not_save_a_result_already_left(self):
+        w, sink, capture, ready, recog = self._warming_result_window(True)
+        capture(0)
+        capture(100, detect_mode.select)
+        ready.set()
+        capture(3800, detect_mode.select)
+        recog.get_result.assert_not_called()
+        self.assertEqual(self._result_count(), 0)
+        self.assertFalse(self._confirmations(sink))
+        self.assertEqual(sink.last("result")["data"]["status"], "inactive")
+
+    def test_account_switch_during_warmup_does_not_restore_old_play(self):
+        from concurrent.futures import Future
+        from types import SimpleNamespace
+        from misc.test_developer_api_app_hooks import ROOT, window_methods
+
+        w, sink, capture, ready, recog = self._warming_result_window(True)
+        original = sink.last("play")
+        capture(0)
+        capture(100, detect_mode.select)
+        old_path = self.db.database.db_path
+        new_path = Path(old_path).parent / "new-account.sqlite"
+        barrier = Future()
+        barrier.set_result(None)
+        sink.pause = Mock(return_value=barrier)
+        sink.resume = Mock()
+        w._developer_api_server = sink
+        w._official_csv_worker = None
+        w.score_viewer = None
+        w.rival_manager.shutdown.return_value = True
+        w.config.selected_account_id = "old"
+        w.config.accounts = [{"id": "new", "name": "new"}]
+        w.config.account_database_path.return_value = new_path
+        w.config.account_playlog_path.return_value = new_path.with_suffix(".pkl")
+        w.ui.account.switched = "{name}"
+        methods = window_methods((ROOT / "notes_counter.pyw").read_text(encoding="utf-8-sig"))
+        methods["switch_account"].__globals__["RivalImage"] = SimpleNamespace(load_all=lambda _: [])
+        for name in ("_continue_account_switch", "_finish_account_switch"):
+            setattr(w, name, MethodType(methods[name], w))
+
+        methods["switch_account"](w, "new")
+        sink.pause.assert_called_once()
+        sink.resume.assert_called_once()
+        self.assertFalse(w._switching_account)
+        self.assertNotEqual(w._developer_api_state.session_id, original["session_id"])
+        self.assertEqual(Path(self.db.database.db_path), new_path)
+        recog.get_result.assert_not_called()
+        ready.set()
+        capture(3800, detect_mode.select)
+        self.assertEqual(self._result_count(), 0)
+        capture(3900, detect_mode.play)
+        capture(4000)
+        capture(4100)
+        self.assertEqual(self._result_count(), 1)
+        confirmed = self._confirmations(sink)[0][0]
+        self.assertNotEqual(confirmed["session_id"], original["session_id"])
+        self.assertNotEqual(confirmed["play_id"], original["play_id"])
+        self.assertIsNotNone(confirmed["play_id"])
+
+    def _finish_warmup_after_spout_outage(self, enabled):
+        w, sink, capture, ready, recog = self._warming_result_window(enabled)
+        original_id = sink.last("play")["play_id"]
+        capture(0)
+        capture(100)
+        ready.set()
+        # The capture backend can still report ready while returning an old image.
+        capture(2100, new=False)
+        capture(2200, new=False)
+        recog.get_result.assert_not_called()
+        self.assertEqual(self._result_count(), 0)
+        capture(2300)
+        capture(2400)
+        self.assertEqual(self._result_count(), 1)
+        if enabled:
+            self.assertEqual([m["play_id"] for m, _ in self._confirmations(sink)], [None])
+            self.assertNotEqual(original_id, sink.last("result")["play_id"])
+
+    def test_warmup_completion_never_uses_expired_spout_image(self):
+        self._finish_warmup_after_spout_outage(True)
+
+    def test_warmup_completion_never_uses_expired_spout_image_with_api_off(self):
+        self._finish_warmup_after_spout_outage(False)
+
     def test_same_score_for_next_play_is_distinct_from_late_retry(self):
         w, sink, tick = self._retry_result_fixture(True)
         one = sink.last("play")["play_id"]
