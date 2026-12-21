@@ -686,16 +686,19 @@ class OBSWebSocketManager(QObject):
         return True
     
     @perf.timed
-    def screenshot(self):
+    def screenshot(self, *, track_sample=False):
         """設定された方式のキャプチャをself.screenに格納"""
         import os
 
         if self.is_spout_capture():
             from src.infnotebook_compat import np_image_to_screen
 
-            if perf.enabled:
+            if perf.enabled or track_sample:
                 frame, generation, seq, completed = self.spout_capture.latest_sample()
-                if frame is not None:
+                if track_sample:
+                    self.capture_sample = (generation, seq)
+                    self.capture_sample_completed_ns = completed
+                if frame is not None and perf.enabled:
                     repeated = getattr(self, "_last_sample", None) == (generation, seq)
                     perf.finish("frame.reused" if repeated else "frame.new", completed)
                     self._last_sample = (generation, seq)

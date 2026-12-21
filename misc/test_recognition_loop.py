@@ -10,10 +10,11 @@ from unittest.mock import Mock
 
 from src import performance as perf
 from src.classes import detect_mode, play_style, difficulty
+from src.developer_api_state import CAPTURE_CONTINUITY_SECONDS, FRAME_TIMEOUT, RESULT_RESUME_SECONDS, capture_continues
 
 
 def window_method(name):
-    tree = ast.parse(Path("notes_counter.pyw").read_text(encoding="utf-8-sig"))
+    tree = ast.parse((Path(__file__).resolve().parents[1] / "notes_counter.pyw").read_text(encoding="utf-8-sig"))
     node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
     scope = globals().copy()
     exec(compile(ast.Module([node], type_ignores=[]), "notes_counter.pyw", "exec"), scope)

@@ -16,6 +16,7 @@ from src.classes import *
 from src.result import *
 from src.define import *
 from src.logger import get_logger
+from src.result_hash_warmup import start_result_hash_warmup
 logger = get_logger(__name__)
 
 def _get_attr(obj, *names):
@@ -27,7 +28,8 @@ def _get_attr(obj, *names):
 
 class ScreenReader:
     """ゲーム画面を読むためのクラス。ループの先頭でupdate_screenを叩いてから使うこと。"""
-    def __init__(self):
+    def __init__(self, *, warm_result_hash=False):
+        self._result_hash_ready = start_result_hash_warmup() if warm_result_hash else None
         self.songinfo = SongDatabase()
         self.screen = None
         self.last_select_title = None
@@ -109,6 +111,9 @@ class ScreenReader:
 
     def read_result_screen(self) -> DetailedResult:
         """pngファイルを入力してDetailedResultを返す"""
+        # The live reader retries on a later capture, not on a worker callback.
+        if self._result_hash_ready is not None and not self._result_hash_ready.is_set():
+            return None
         ret = None
         try:
             result = recog.get_result(self.screen)

@@ -302,6 +302,20 @@ class ConfigDialog(QDialog):
         other_layout.addRow(self.include_prerelease_updates_check)
 
         layout.addWidget(other_group)
+
+        api_group = QGroupBox(self.ui.feature.developer_api_group)
+        api_layout = QFormLayout(api_group)
+        self.enable_developer_api_check = QCheckBox(self.ui.feature.enable_developer_api)
+        api_layout.addRow(self.enable_developer_api_check)
+        self.developer_api_port_spin = QSpinBox()
+        self.developer_api_port_spin.setRange(1, 65535)
+        self.developer_api_port_spin.setEnabled(False)
+        self.enable_developer_api_check.toggled.connect(self.developer_api_port_spin.setEnabled)
+        api_layout.addRow(self.ui.feature.developer_api_port, self.developer_api_port_spin)
+        api_help = QLabel(self.ui.feature.developer_api_help)
+        api_help.setWordWrap(True)
+        api_layout.addRow(api_help)
+        layout.addWidget(api_group)
         layout.addStretch()
 
         return widget
@@ -1064,6 +1078,8 @@ class ConfigDialog(QDialog):
         )
         self._update_direct_capture_option_enabled()
         self.autoload_offset_spin.setValue(self.config.autoload_offset)
+        self.enable_developer_api_check.setChecked(self.config.enable_developer_api)
+        self.developer_api_port_spin.setValue(self.config.developer_api_port)
         if hasattr(self, 'websocket_data_port') and hasattr(self.config, 'websocket_data_port'):
             self.websocket_data_port.setText(str(self.config.websocket_data_port))
         if hasattr(self, 'mobile_score_server_enabled_check'):
@@ -1202,6 +1218,8 @@ class ConfigDialog(QDialog):
         )
         self.config.direct_capture_all_monitors = self.direct_capture_all_monitors_check.isChecked()
         self.config.autoload_offset = self.autoload_offset_spin.value()
+        self.config.enable_developer_api = self.enable_developer_api_check.isChecked()
+        self.config.developer_api_port = self.developer_api_port_spin.value()
         # WebSocketデータポート設定
         try:
             port = int(self.websocket_data_port.text())

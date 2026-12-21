@@ -45,6 +45,9 @@ except ImportError:
 
 from src.config import Config
 from src.classes import detect_mode, play_style, difficulty, clear_lamp
+from src.developer_api_state import (
+    CAPTURE_CONTINUITY_SECONDS, FRAME_TIMEOUT, RESULT_RESUME_SECONDS, capture_continues,
+)
 from src.funcs import *
 from src.obs_websocket_manager import OBSWebSocketManager
 from src.songinfo import SongDatabase, download_latest_songinfo
@@ -367,7 +370,7 @@ class MainWindow(MainWindowUI):
         self.result_database.rival_manager = self.rival_manager
         self.rival_images = RivalImage.load_all(self.config.selected_account)
         self._broadcast_rival_images = []
-        self.screen_reader = ScreenReader()
+        self.screen_reader = ScreenReader(warm_result_hash=True)
         self.songinfo_update_finished.connect(self.on_songinfo_update_finished)
         
         # OBS接続マネージャーの初期化
@@ -450,6 +453,10 @@ class MainWindow(MainWindowUI):
         self._pending_saves = {}
         self._play_sequence = 0
         self._finished_play = None
+        self._developer_api_server = None
+        self._developer_api_state = None
+        self._developer_api_restart_pending = False
+        self._configure_developer_api()
         self._retry_action = self.menuBar().addAction("未保存の記録を再試行")
         self._retry_action.setVisible(False)
         self._retry_action.triggered.connect(self._retry_saves)
@@ -506,6 +513,41 @@ class MainWindow(MainWindowUI):
         self.voice_guidance.announce("startup", "打鍵カウンタを起動しました")
         self.update_voice_warning()
         logger.info("アプリケーション起動完了")
+
+    def _configure_developer_api(self):
+        """Settings apply without blocking the Qt event loop or changing existing servers."""
+        if getattr(self, "_closing", False):
+            return
+        server = self.__dict__.get("_developer_api_server")
+        enabled = getattr(self.config, "enable_developer_api", False) is True
+        port = getattr(self.config, "developer_api_port", 8769)
+        if server is not None:
+            if enabled and port == getattr(self, "_developer_api_port", None) and self._developer_api_state:
+                return
+            self._developer_api_state = None
+            if not server.stop(timeout=0):
+                if enabled and not self._developer_api_restart_pending:
+                    self._developer_api_restart_pending = True
+                    QTimer.singleShot(25, self._retry_developer_api_config)
+                return
+            self._developer_api_server = None
+        if enabled:
+            try:
+                from src.developer_api_state import DeveloperApiState
+                from src.developer_api_transport import DeveloperApiServer
+
+                server = DeveloperApiServer(port)
+                state = DeveloperApiState(server)
+                server.start(state.initial())
+                self._developer_api_server = server
+                self._developer_api_state = state
+                self._developer_api_port = port
+            except Exception:
+                logger.exception("Developer API startup failed")
+
+    def _retry_developer_api_config(self):
+        self._developer_api_restart_pending = False
+        self._configure_developer_api()
 
     def change_html_catalog_port(self, port: int) -> bool:
         """OBSテンプレート配信用HTTPサーバーを指定ポートへ切り替える。"""
@@ -714,12 +756,25 @@ class MainWindow(MainWindowUI):
         if target is None:
             return
 
+        self.__dict__.pop("_result_save_until", None)
+        self.__dict__.pop("_result_capture_sample", None)
+        if self.__dict__.pop("_result_saved_in_init", False):
+            self._set_result_screen_handled(False)
         if self.score_viewer is not None:
             self.score_viewer.close()
             self.score_viewer = None
 
         server = self.result_database.ws_server
         future = server.begin_account_switch() if server else None
+        developer_barrier = None
+        developer_server = self.__dict__.get("_developer_api_server")
+        if self.__dict__.get("_developer_api_state") is not None and developer_server is not None:
+            self._developer_api_state = None
+            try:
+                developer_barrier = developer_server.pause()
+            except Exception:
+                developer_server.stop(timeout=0)
+                logger.exception("Developer API paused by shutdown after account switch error")
         self._switching_account = True
         self.rival_manager.prepare_switch()
         self._bpim2_retries.clear()
@@ -727,11 +782,16 @@ class MainWindow(MainWindowUI):
         self.setEnabled(False)
         self.main_timer.stop()
         self.select_bpim2_timer.stop()
-        self._continue_account_switch(target, future)
+        if developer_barrier is None:
+            self._continue_account_switch(target, future)
+        else:
+            self._continue_account_switch(target, future, developer_barrier)
 
-    def _continue_account_switch(self, target, future):
-        if (future and not future.done()) or not self.rival_manager.shutdown():
-            QTimer.singleShot(25, lambda: self._continue_account_switch(target, future))
+    def _continue_account_switch(self, target, future, developer_barrier=None):
+        if ((future and not future.done())
+                or (developer_barrier and not developer_barrier.done())
+                or not self.rival_manager.shutdown()):
+            QTimer.singleShot(25, lambda: self._continue_account_switch(target, future, developer_barrier))
             return
         db = self.result_database
         old_id = self.config.selected_account_id
@@ -778,6 +838,17 @@ class MainWindow(MainWindowUI):
         except Exception:
             message = "アカウントの表示更新に失敗しました"
             logger.exception(message)
+        if developer_barrier is not None and not self._closing:
+            try:
+                from src.developer_api_state import DeveloperApiState
+
+                developer_barrier.result()
+                developer_server = self._developer_api_server
+                state = DeveloperApiState(developer_server)
+                developer_server.resume(state.initial())
+                self._developer_api_state = state
+            except Exception:
+                logger.exception("Developer API did not resume after account switch")
         ready = db.ws_server.finish_account_switch(initial) if db.ws_server else None
         self._finish_account_switch(ready, message)
 
@@ -818,6 +889,8 @@ class MainWindow(MainWindowUI):
     def update_all_configs(self):
         """全てのクラスに設定を反映"""
         self.config.load_config()  # 最新の設定を読み込み
+        if getattr(self.config, "enable_developer_api", False) is True or self.__dict__.get("_developer_api_server"):
+            self._configure_developer_api()
         apply_application_theme(QApplication.instance(), self.config.theme)
         self.voice_warning_label.setStyleSheet(
             f"color: {semantic_text_color('error')}; font-weight: bold;"
@@ -1199,16 +1272,70 @@ class MainWindow(MainWindowUI):
         if server and server.start_error:
             self.statusBar().showMessage(server.start_error, 30000)
             server.start_error = None
+        api = self.__dict__.get("_developer_api_state")
+        if api and api.transport.start_error:
+            self.statusBar().showMessage(self.ui.feature.developer_api_failed.format(
+                port=self._developer_api_port, reason=api.transport.start_error), 30000)
+            api.transport.start_error = None
+            self._developer_api_state = api = None
         self._recognizing = True
         try:
             perf.finish("timer.interval", self._previous_tick)
             self._previous_tick = perf.start()
             if not self.obs_manager.is_capture_ready():
+                self.__dict__.pop("_result_save_until", None)
+                self.__dict__.pop("_result_capture_sample", None)
+                if api:
+                    api.frame(False)
                 return
 
-            self.obs_manager.screenshot()
+            track_result = (self.current_mode == detect_mode.result
+                            or self.__dict__.get("_result_save_until") is not None)
+            track_spout = (api or track_result) and self.obs_manager.is_spout_capture()
+            # Synchronous captures have no producer timestamp. Use the start
+            # of the read so capture/decoding work cannot renew an old image.
+            sample_at = time.monotonic() if track_result and not track_spout else None
+            if track_spout:
+                self.obs_manager.screenshot(track_sample=True)
+                sample = self.obs_manager.capture_sample
+            else:
+                self.obs_manager.screenshot()
+                sample = None
             if self.obs_manager.screen is None:
+                self.__dict__.pop("_result_save_until", None)
+                self.__dict__.pop("_result_capture_sample", None)
+                if api:
+                    api.frame(False)
                 return
+
+            capture_now = None
+            if track_result or track_spout:
+                capture_now = time.monotonic()
+                if track_spout:
+                    # completed_ns uses perf_counter_ns. Project its age onto
+                    # the monotonic clock before OCR can add any delay.
+                    age = max(0, time.perf_counter_ns() - self.obs_manager.capture_sample_completed_ns)
+                    sample_at = capture_now - age / 1_000_000_000
+
+            result_capture_continues = False
+            if track_result:
+                previous = self.__dict__.get("_result_capture_sample")
+                reused = sample is not None and previous is not None and previous[0] == sample
+                if reused:
+                    sample_at = previous[1]
+                result_capture_continues = previous is not None and capture_continues(
+                    previous[1], sample_at, capture_now)
+                if not result_capture_continues or (
+                    reused and self.current_mode == detect_mode.init and capture_now >= sample_at + FRAME_TIMEOUT
+                ):
+                    self.__dict__.pop("_result_save_until", None)
+                if capture_now < sample_at + CAPTURE_CONTINUITY_SECONDS:
+                    self._result_capture_sample = (sample, sample_at)
+                else:
+                    self.__dict__.pop("_result_capture_sample", None)
+
+            if api:
+                self._developer_api_fresh = api.frame(True, sample, sampled_at=sample_at, now=capture_now)
 
             self.screen_reader.update_screen(self.obs_manager.screen)
 
@@ -1219,7 +1346,13 @@ class MainWindow(MainWindowUI):
 
             # モードが変わった場合のイベント処理
             if new_mode != self.current_mode:
-                self.on_mode_changed(self.current_mode, new_mode)
+                if self.current_mode == detect_mode.result and new_mode == detect_mode.init:
+                    self.on_mode_changed(self.current_mode, new_mode, result_capture_continues=result_capture_continues)
+                else:
+                    self.on_mode_changed(self.current_mode, new_mode)
+            elif api and (new_mode in (detect_mode.play, detect_mode.result) or api.mode != new_mode.name):
+                api.transition(new_mode.name, getattr(self.last_play_mode, "name", None), self._play_sequence,
+                               result_handled=new_mode == detect_mode.result and self._result_screen_handled)
 
             # 各モードでの処理
             if self.current_mode == detect_mode.select:
@@ -1227,7 +1360,9 @@ class MainWindow(MainWindowUI):
             elif self.current_mode == detect_mode.play:
                 self.process_play_mode()
             elif self.current_mode == detect_mode.result:
-                self.process_result_mode()
+                # A cached Spout image after a capture outage is not a current result.
+                if not track_spout or capture_now < sample_at + CAPTURE_CONTINUITY_SECONDS:
+                    self.process_result_mode()
             elif self.current_mode == detect_mode.option:
                 self.process_option_mode()
 
@@ -1292,7 +1427,7 @@ class MainWindow(MainWindowUI):
         self._save_runtime_state()
         logger.info(f"result screen save guard: {'locked' if handled else 'unlocked'}")
     
-    def on_mode_changed(self, old_mode: detect_mode, new_mode: detect_mode):
+    def on_mode_changed(self, old_mode: detect_mode, new_mode: detect_mode, *, result_capture_continues=False):
         """モード変更時の処理"""
         # logger.info(f"モード変更: {old_mode.name} -> {new_mode.name}")
         if new_mode != detect_mode.select:
@@ -1300,6 +1435,40 @@ class MainWindow(MainWindowUI):
             self._last_import = None
             self.schedule_select_bpim2_fetch(None, None, None)
         
+        # Use one monotonic timestamp for each result/init edge, including
+        # the deadline evaluated by both the save guard and the developer API.
+        result_transition_at = None
+        resume_pending_result = False
+        if old_mode == detect_mode.result and new_mode == detect_mode.init:
+            result_transition_at = time.monotonic()
+            if result_capture_continues and any(
+                detail is not None and row.timestamp == self.result_timestamp
+                for row, detail in self._pending_saves.values()
+            ):
+                self._result_save_until = result_transition_at + RESULT_RESUME_SECONDS
+            else:
+                self.__dict__.pop("_result_save_until", None)
+                self.__dict__.pop("_result_capture_sample", None)
+        elif old_mode == detect_mode.init and new_mode == detect_mode.result:
+            result_transition_at = time.monotonic()
+            pending_until = self.__dict__.pop("_result_save_until", None)
+            resume_pending_result = pending_until is not None and result_transition_at <= pending_until
+            if self.__dict__.pop("_result_saved_in_init", False) and not resume_pending_result:
+                # A retry saved the old result. Do not suppress a possibly
+                # different screen merely because the old row was saved.
+                self._set_result_screen_handled(False)
+        elif new_mode != detect_mode.init:
+            self.__dict__.pop("_result_save_until", None)
+            self.__dict__.pop("_result_capture_sample", None)
+            self.__dict__.pop("_result_saved_in_init", None)
+
+        api = self.__dict__.get("_developer_api_state")
+        if api:
+            api.transition(new_mode.name, getattr(self.last_play_mode, "name", None),
+                           self._play_sequence + (new_mode == detect_mode.play),
+                           result_handled=new_mode == detect_mode.result and self._result_screen_handled,
+                           result_transition_at=result_transition_at)
+
         # OBS制御トリガーの実行
         trigger_map = {
             (detect_mode.init, detect_mode.select): "select_start",
@@ -1361,7 +1530,10 @@ class MainWindow(MainWindowUI):
 
         if trigger == 'result_start': # リザルト画面の先頭で実行
             self.result_pre = None # 1つ前の認識結果
-            self.result_timestamp = int(datetime.datetime.now().timestamp())
+            # Preserve the original timestamp so the save guard still
+            # matches within the deadline set on entering init.
+            if not resume_pending_result:
+                self.result_timestamp = int(datetime.datetime.now().timestamp())
 
         # Enable the Spout callback before synchronous OBS scene operations.
         self.current_mode = new_mode
@@ -1436,11 +1608,16 @@ class MainWindow(MainWindowUI):
         """選曲画面での処理"""
         detailed_result = self.screen_reader.read_music_select_screen()
         result = getattr(detailed_result, "result", None)
+        api = self.__dict__.get("_developer_api_state")
         if not result or not result.title or result.play_style is None or result.difficulty is None:
+            if api:
+                api.select()
             self._select_overlay_data = {}
             self.schedule_select_bpim2_fetch(None, None, None)
             return False
         if not getattr(detailed_result, 'music_select_difficulty_confirmed', False):
+            if api:
+                api.select()
             self._select_overlay_data = {}
         else:
             song = detailed_result.songinfo or self.result_database.song_database.search(
@@ -1448,6 +1625,8 @@ class MainWindow(MainWindowUI):
                 play_style=result.play_style,
                 difficulty=result.difficulty,
             )
+            if api and self._developer_api_fresh:
+                api.select(result, song)
             level = getattr(song, 'level', None)
             katate_band = None
             if song and level in (11, 12):
@@ -1855,6 +2034,9 @@ class MainWindow(MainWindowUI):
         # logger.debug(f"mode:{self.last_play_mode}, self.current_judge = {self.current_judge}")
         if tmp:
             self.current_judge = tmp
+        api = self.__dict__.get("_developer_api_state")
+        if api and self._developer_api_fresh:
+            api.judge(tmp)
         # TODO 多分websocketなのでプレイ中に都度送信しても負荷が低い
         # self.result_database.broadcast_graph_data(self.start_time_with_offset)
     
@@ -1862,7 +2044,12 @@ class MainWindow(MainWindowUI):
     def process_result_mode(self):
         """リザルト画面での処理"""
         try:
-            if self._result_screen_handled or any(
+            if self._result_screen_handled:
+                api = self.__dict__.get("_developer_api_state")
+                if api:
+                    api.result_already_handled()
+                return False
+            if any(
                 detail is not None and row.timestamp == self.result_timestamp
                 for row, detail in self._pending_saves.values()
             ):
@@ -1892,6 +2079,9 @@ class MainWindow(MainWindowUI):
                         elif self.current_option is not None and self.current_option.option_gauge is not None:
                             # ゲージを検出できていた場合、そのゲージにする
                             result.lamp = self.current_option.option_gauge.convert()
+                    api = self.__dict__.get("_developer_api_state")
+                    if api:
+                        api.track_result(result)
                     self._persist_record(result, detailed_result)
                 self.result_pre = result
         except Exception:
@@ -1918,15 +2108,23 @@ class MainWindow(MainWindowUI):
                 QTimer.singleShot(1000 << attempt, retry)
             return
 
+        api = self.__dict__.get("_developer_api_state")
+        if api and detail is not None:
+            api.result_status(result, detail, status)
         retried = self._pending_saves.pop(key, None)
         if retried and not self._pending_saves and status != "rejected":
             self.statusBar().showMessage("未保存の記録を保存しました", 5000)
         self._retry_action.setVisible(bool(self._pending_saves))
         if status == "rejected":
             return
-        current = (detail is not None and self.current_mode == detect_mode.result
-                   and result.timestamp == self.result_timestamp)
+        same_result = detail is not None and result.timestamp == self.result_timestamp
+        current = same_result and self.current_mode == detect_mode.result
+        pending_until = self.__dict__.get("_result_save_until")
         if current:
+            self._set_result_screen_handled(True)
+        elif (same_result and self.current_mode == detect_mode.init and pending_until is not None
+              and time.monotonic() <= pending_until):
+            self._result_saved_in_init = True
             self._set_result_screen_handled(True)
         if status != "saved":
             return
@@ -2024,6 +2222,10 @@ class MainWindow(MainWindowUI):
                 event.ignore()
                 return
         self._closing = True
+        developer_server = self.__dict__.get("_developer_api_server")
+        if developer_server is not None:
+            self._developer_api_state = None
+            developer_server.stop(timeout=0)
         self._mobile_score_discovery.close()
         self.rival_manager.shutdown()
         self._bpim2_retries.clear()
@@ -2096,6 +2298,10 @@ class MainWindow(MainWindowUI):
             "カタログ": background(self.html_catalog_server.stop),
             "CSV・配信停止": background(db.shutdown_servers, export),
         }
+        developer_server = self.__dict__.get("_developer_api_server")
+        if developer_server is not None:
+            self._developer_api_state = None
+            self._shutdown_pending["Developer API"] = lambda: developer_server.stop(timeout=0)
         if bpim2_savecache is not None:
             self._shutdown_pending["BPIM2"] = background(
                 lambda: optional("BPIM2キャッシュ保存", bpim2_savecache))
