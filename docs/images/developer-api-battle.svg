@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" lang="ja" width="1080" height="698" viewBox="0 0 1080 698" role="img" aria-labelledby="title desc">
+  <title id="title">リアルタイム対戦アプリの構成例</title>
+  <desc id="desc">各プレイヤーのPC内で、打鍵カウンタがローカルAPIのplayとresultを通じて自作の対戦アプリにデータを渡します。両アプリは自作の対戦サーバーを介してスコアを交換します。例ではAのEXスコアが2165、Bが2133で、32点差です。</desc>
+  <style>
+    text { font-family: 'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif; fill:#182944; text-anchor:middle; }
+    .head {font-size:29px;font-weight:700}
+    .main {font-size:31px;font-weight:700}
+    .small {font-size:24px}
+    .mid {font-size:25px;font-weight:700}
+    .score {font-family: 'DejaVu Sans','Arial',sans-serif; font-size:38px;font-weight:700}
+    .blue {fill:#2754b8}
+    .green {fill:#007569}
+    .soft {fill:#465876}
+    .line {stroke-linecap:round;stroke-linejoin:round;fill:none;stroke-width:3.5}
+  </style>
+  <rect width="1080" height="698" fill="white"/>
+  <!-- Each shaded region is the boundary of one player's PC. -->
+  <rect x="12" y="12" width="512" height="448" rx="26" fill="#eff4ff" stroke="#adc5f7" stroke-width="2"/>
+  <rect x="556" y="12" width="512" height="448" rx="26" fill="#e9f8f5" stroke="#94d6cb" stroke-width="2"/>
+  <g transform="translate(268 0)">
+    <g class="line" stroke="#2754b8" transform="translate(-140 35)">
+      <rect x="0" y="0" width="37" height="25" rx="4"/><path d="M18.5 25v7M9 32h19"/>
+    </g>
+    <text class="head blue" x="26" y="62">プレイヤーAのPC</text>
+    <rect x="-228" y="88" width="456" height="112" rx="15" fill="#fff" stroke="#b9ccee" stroke-width="2"/>
+    <text class="main" y="134">打鍵カウンタ</text>
+    <text class="small soft" y="174">ゲーム画面から判定を読み取る</text>
+    <path d="M0 201V267" stroke="#2754b8" stroke-width="4"/>
+    <path d="M-11 258L0 276L11 258Z" fill="#2754b8"/>
+    <text class="small blue" x="-120" y="246">ローカルAPI v1</text>
+    <text class="mid blue" x="111" y="246">play / result</text>
+    <rect x="-228" y="277" width="456" height="151" rx="15" fill="#fff" stroke="#4674d1" stroke-width="3"/>
+    <text class="main" y="327">自作の対戦アプリ</text>
+    <text class="score blue" x="-79" y="390">EX 2,165</text>
+    <rect x="30" y="349" width="162" height="54" rx="12" fill="#e7efff"/>
+    <text class="mid blue" x="111" y="385">点差  +32</text>
+    <path d="M-65 430V550M65 563V444" stroke="#2754b8" stroke-width="4"/>
+    <path d="M-76 546l11 18 11-18ZM54 449l11-19 11 19Z" fill="#2754b8"/>
+    <text class="mid blue" x="-150" y="521">自分のEX</text>
+    <text class="mid blue" x="150" y="521">相手のEX</text>
+  </g>
+  <g transform="translate(812 0)">
+    <g class="line" stroke="#007569" transform="translate(-140 35)">
+      <rect x="0" y="0" width="37" height="25" rx="4"/><path d="M18.5 25v7M9 32h19"/>
+    </g>
+    <text class="head green" x="26" y="62">プレイヤーBのPC</text>
+    <rect x="-228" y="88" width="456" height="112" rx="15" fill="#fff" stroke="#abd9d0" stroke-width="2"/>
+    <text class="main" y="134">打鍵カウンタ</text>
+    <text class="small soft" y="174">ゲーム画面から判定を読み取る</text>
+    <path d="M0 201V267" stroke="#007569" stroke-width="4"/>
+    <path d="M-11 258L0 276L11 258Z" fill="#007569"/>
+    <text class="small green" x="-120" y="246">ローカルAPI v1</text>
+    <text class="mid green" x="111" y="246">play / result</text>
+    <rect x="-228" y="277" width="456" height="151" rx="15" fill="#fff" stroke="#219888" stroke-width="3"/>
+    <text class="main" y="327">自作の対戦アプリ</text>
+    <text class="score green" x="-79" y="390">EX 2,133</text>
+    <rect x="30" y="349" width="162" height="54" rx="12" fill="#dcf5ee"/>
+    <text class="mid green" x="111" y="385">点差  −32</text>
+    <path d="M-65 430V550M65 563V444" stroke="#007569" stroke-width="4"/>
+    <path d="M-76 546l11 18 11-18ZM54 449l11-19 11 19Z" fill="#007569"/>
+    <text class="mid green" x="-150" y="521">自分のEX</text>
+    <text class="mid green" x="150" y="521">相手のEX</text>
+  </g>
+  <rect x="12" y="565" width="1056" height="121" rx="22" fill="#192c4b"/>
+  <g transform="translate(360 586)" class="line" stroke="#a4c5ff">
+    <rect width="40" height="14" rx="3"/><rect y="20" width="40" height="14" rx="3"/>
+    <path d="M8 7h3M8 27h3"/>
+  </g>
+  <text class="main" x="566" y="615" style="fill:#fff">自作の対戦サーバー</text>
+  <text class="small" x="540" y="660" style="fill:#e3ebfa">譜面の照合 ・ スコアの中継 ・ 勝敗の判定</text>
+</svg>
