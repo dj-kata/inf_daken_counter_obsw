@@ -10,13 +10,13 @@ MODULES = (
     "versioncheck.py", "windows.py",
 )
 RESOURCE_NAMES = (
-    "deeper0.3.res", "details3.2.res", "informations4.1.res",
+    "details3.2.res", "informations4.1.res",
     "musicnamechanges.res", "musicselect2.3.res", "musictable1.2.res",
     "notesradar1.2.res", "resultothers1.0.res", "resultrecognition1.0.res",
     "screenrecognition1.0.res", "unofficialdifficulty1.0.res",
 )
 TIMESTAMPS = tuple(n + ".timestamp" for n in RESOURCE_NAMES
-                   if n not in {"deeper0.3.res", "resultrecognition1.0.res"})
+                   if n not in {"resultrecognition1.0.res"})
 UPSTREAM_FILES = MODULES + tuple("resources/" + n for n in
     RESOURCE_NAMES + TIMESTAMPS + ("images/stamp.png", "sounds/result.wav"))
 
