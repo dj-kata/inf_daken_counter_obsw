@@ -1,0 +1,12 @@
+{
+  "source": "https://github.com/dj-kata/inf_daken_counter_obsw/releases/download/3.9.0/inf_daken_counter.zip",
+  "source_sha256": "e30e6c0eff01d21f36efcfbe2185f593570d05181b325be0ab9914130734ed2d",
+  "sha256": {
+    "informations4.1.res": "324b2177a7a39b4d9f8972ed9a0ced0e206d45b21e51ab71e2b0941fa1447cfd",
+    "informations4.1.res.timestamp": "0c7e38e5413d3840e59aad3b08fb8244851c8c49c647feae224758096768beff",
+    "musicselect2.3.res": "7bc017f8e8c41b44250f84c246e14b2ac812505bf1736e53e55fabeca81bf560",
+    "musicselect2.3.res.timestamp": "9f85e45a662af5ef2d7ef0fdee00a91a978bc6302245e06a3c712fbdde06aff6",
+    "musictable1.2.res": "97aa3e4beb6bb8e6860630928213058c6b22b8754146c193ab20f450f0308f80",
+    "musictable1.2.res.timestamp": "4e8b09c8e1631eb5360f22f5dc7f9765113b4f4291981f89ba11b20a0253dd8c"
+  }
+}

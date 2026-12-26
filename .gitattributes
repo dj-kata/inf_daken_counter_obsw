@@ -1,1 +1,3 @@
 * text=auto eol=lf
+misc/release_resources/*.res -text
+misc/release_resources/*.timestamp -text

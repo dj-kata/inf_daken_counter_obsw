@@ -1,0 +1,151 @@
+name: Windows release
+run-name: >-
+  打鍵カウンタ | ${{ github.event_name == 'workflow_dispatch' && format('{0} {1}', inputs.mode, inputs.version)
+    || github.ref_type == 'tag' && format('タグリリース {0}', github.ref_name)
+    || format('CI検証 {0}', github.ref_name) }}
+on:
+  push:
+    branches: [main]
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 実行モード
+        type: choice
+        default: ビルドのみ
+        required: true
+        options:
+          - ビルドのみ
+          - 正式リリース
+      version:
+        description: 配布物に埋め込むバージョン (例 3.11.0)
+        type: string
+        required: true
+      tested_commit:
+        description: 実機確認したコミットSHA (任意。指定時は一致必須)
+        type: string
+        required: false
+permissions:
+  contents: read
+jobs:
+  windows-package:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      commit: ${{ steps.plan.outputs.commit }}
+      version: ${{ steps.plan.outputs.version }}
+      tag_object: ${{ steps.plan.outputs.tag_object }}
+      notes_digest: ${{ steps.plan.outputs.notes_digest }}
+      digest: ${{ steps.package.outputs.digest }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned uv
+        run: python -m pip install uv==0.13.15
+      - name: Validate release plan (read only)
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --isolated --no-project --python 3.12 python -B -m misc.release_windows plan
+      - name: Checkout pinned public inf-notebook resources
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: kaktuswald/inf-notebook
+          ref: f43158edfb65006c976ed7785cfa7b066c3ffcf4
+          path: .ci-inf-notebook
+          persist-credentials: false
+      - name: Prepare allowlisted public inputs
+        run: uv run --isolated --no-project --python 3.12 python -B -m misc.release_inputs .ci-inf-notebook
+      - name: Fixed-dependency Windows regression tests
+        run: uv run --isolated --locked --python 3.12 python -B -m unittest discover -s misc
+      - name: JavaScript regression tests
+        shell: pwsh
+        run: |
+          Get-ChildItem misc/test_*.cjs | ForEach-Object {
+            node $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Require complete recognition dictionaries
+        run: uv run --isolated --locked --python 3.12 python -B -m misc.release_inputs verify
+      - name: Freeze Windows executable
+        env:
+          INFDC_BUILD_VERSION: ${{ steps.plan.outputs.version }}
+        shell: pwsh
+        run: |
+          # Recreate the curated upstream tree because tests may write caches.
+          Remove-Item -LiteralPath infnotebook -Recurse -Force
+          uv run --isolated --no-project --python 3.12 python -B -m misc.release_inputs .ci-inf-notebook
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Join-Path $env:RUNNER_TEMP 'package/inf_daken_counter'
+          uv run --isolated --locked --no-env-file --python 3.12 python -B setup.py build_exe "--build-exe=$app"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package, inspect and smoke-test the inner ZIP
+        id: package
+        env:
+          EXPECTED_VERSION: ${{ steps.plan.outputs.version }}
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:RUNNER_TEMP 'package/inf_daken_counter'
+          $archive = Join-Path $env:RUNNER_TEMP 'inf_daken_counter.zip'
+          uv run --isolated --locked --python 3.12 python -B -m misc.release_windows package --app $app --archive $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "PACKAGE_ARCHIVE=$archive" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: inf-daken-counter-${{ steps.plan.outputs.version }}-${{ steps.plan.outputs.commit }}
+          path: ${{ env.PACKAGE_ARCHIVE }}
+          if-no-files-found: error
+          retention-days: 14
+      - name: Build summary
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          COMMIT: ${{ steps.plan.outputs.commit }}
+          DIGEST: ${{ steps.package.outputs.digest }}
+          MODE: ${{ steps.plan.outputs.mode }}
+        shell: pwsh
+        run: |
+          @("## Windows package", "- Mode: $env:MODE", "- Version: $env:VERSION",
+            "- Commit: $env:COMMIT", "- ZIP SHA-256: $env:DIGEST") |
+            Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+  publish:
+    needs: windows-package
+    if: >-
+      success() && ((github.event_name == 'push' && github.ref_type == 'tag' &&
+      needs.windows-package.outputs.mode == 'tag') ||
+      (github.event_name == 'workflow_dispatch' && inputs.mode == '正式リリース' &&
+      github.ref == 'refs/heads/main' && needs.windows-package.outputs.mode == 'manual'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: inf-daken-counter-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.windows-package.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: inf-daken-counter-${{ needs.windows-package.outputs.version }}-${{ needs.windows-package.outputs.commit }}
+          path: release
+      - name: Publish the same verified ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_MODE: ${{ needs.windows-package.outputs.mode }}
+          EXPECTED_COMMIT: ${{ needs.windows-package.outputs.commit }}
+          EXPECTED_VERSION: ${{ needs.windows-package.outputs.version }}
+          EXPECTED_TAG_OBJECT: ${{ needs.windows-package.outputs.tag_object }}
+          EXPECTED_NOTES_DIGEST: ${{ needs.windows-package.outputs.notes_digest }}
+          EXPECTED_DIGEST: ${{ needs.windows-package.outputs.digest }}
+        run: python3 -B -m misc.release_windows publish --archive release/inf_daken_counter.zip

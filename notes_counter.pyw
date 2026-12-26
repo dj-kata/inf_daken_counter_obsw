@@ -2502,7 +2502,12 @@ class MainWindow(MainWindowUI):
 
 
 def check_resource(resource_stop):
-    update_and_reload(StorageAccessor(), resource_stop)
+    storage = StorageAccessor()
+    storage.connect_client()
+    if storage.client is None:
+        logger.info("Cloud resource updates unavailable; using bundled inf-notebook resources.")
+        return
+    update_and_reload(storage, resource_stop)
 
 
 def main(config=None, updater=None):
