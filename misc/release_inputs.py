@@ -7,6 +7,8 @@ import subprocess
 import sys
 
 UPSTREAM = "f43158edfb65006c976ed7785cfa7b066c3ffcf4"
+# Exact musicnamechanges.res Git blob from UPSTREAM. Update together with the pin.
+MUSICNAMECHANGES_SHA256 = "52e61ee2bcb58d7a0938d3055d7f4712b2f294e7d95a67b002e6600e6c800359"
 MODULES = (
     "appdata.py", "bpim2.py", "capture.py", "define.py", "infnotebook.py",
     "recog.py", "record.py", "resources.py", "result.py", "version.py",
@@ -59,6 +61,54 @@ def song_titles(tree):
     return titles
 
 
+def canonical_required_titles(songs, changes):
+    """Use only explicit upstream renames with complete matching DB charts."""
+    from src.funcs import calc_chart_id
+
+    titles = {song.title for song in songs.values()}
+    if not titles or any(not isinstance(title, str) or not title for title in titles):
+        raise ValueError("invalid or empty songinfo database")
+    aliases = {}
+    if not isinstance(changes, list):
+        raise ValueError("invalid or ambiguous musicnamechanges")
+    for pair in changes:
+        if (not isinstance(pair, list) or len(pair) != 2
+                or any(not isinstance(name, str) or not name for name in pair)):
+            raise ValueError("invalid or ambiguous musicnamechanges")
+        old, new = pair
+        if old == new or old in aliases:
+            raise ValueError("invalid or ambiguous musicnamechanges")
+        aliases[old] = new
+    # Do not silently follow a chain/cycle or merge two old identities into one.
+    if set(aliases) & set(aliases.values()) or len(set(aliases.values())) != len(aliases):
+        raise ValueError("invalid or ambiguous musicnamechanges")
+
+    # Check every old chart, not just the existence of the new title.
+    for song in songs.values():
+        if song.title not in aliases:
+            continue
+        new = aliases[song.title]
+        chart_id = calc_chart_id(new, song.play_style, song.difficulty)
+        current = songs.get(chart_id) if chart_id else None
+        if (current is None or current.title != new
+                or current.play_style != song.play_style
+                or current.difficulty != song.difficulty
+                or song.level is None or current.level != song.level):
+            raise ValueError(f"missing or mismatched canonical chart: {song.title!r} -> {new!r}; "
+                             f"{song.play_style}/{song.difficulty} Lv{song.level}")
+    for old, new in aliases.items():
+        if old in titles:
+            titles.remove(old)
+            titles.add(new)
+            print(f"Verified renamed title: {old} -> {new}")
+    return titles
+
+
+def verify_rename_table(data):
+    if sha256(data).hexdigest() != MUSICNAMECHANGES_SHA256:
+        raise ValueError("pinned musicnamechanges.res SHA-256 mismatch")
+
+
 def verify_coverage(resources, database, *, check_snapshot=True):
     # Only called with trusted pinned/committed recognition data, never arbitrary uploads.
     import bz2
@@ -71,9 +121,10 @@ def verify_coverage(resources, database, *, check_snapshot=True):
                 raise ValueError(f"packaged recognition snapshot differs: {name}")
     with bz2.open(database, "rb") as f:
         songs = pickle.load(f)
-    titles = {song.title for song in songs.values()}
-    if not titles or any(not isinstance(title, str) or not title for title in titles):
-        raise ValueError("invalid or empty songinfo database")
+    changes = (resources / "musicnamechanges.res").read_bytes()
+    if check_snapshot:
+        verify_rename_table(changes)
+    titles = canonical_required_titles(songs, json.loads(changes))
 
     def load(name):
         with gzip.open(resources / name, "rb") as f:
@@ -102,6 +153,7 @@ def verify_coverage(resources, database, *, check_snapshot=True):
 def verify_archive_inputs(archive_path, root, database):
     """Ensure the already verified inputs are exactly what got compressed."""
     with ZipFile(archive_path) as archive:
+        verify_rename_table(archive.read(f"{root}/infnotebook/resources/musicnamechanges.res"))
         for name, data in snapshot_bytes().items():
             if archive.read(f"{root}/infnotebook/resources/{name}") != data:
                 raise ValueError(f"ZIP recognition snapshot differs: {name}")
