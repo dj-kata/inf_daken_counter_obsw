@@ -511,12 +511,14 @@ def main():
         output(mode=plan.mode, commit=plan.commit, version=plan.version, tag_object=ref,
                notes_digest=notes.digest if notes else "")
     elif args.command == "package":
-        from misc.release_inputs import stage_assets
+        from misc.release_inputs import stage_assets, verify_coverage, verify_archive_inputs
         require(plan.version == os.environ["EXPECTED_VERSION"], "build version changed")
         stage_assets(Path("."), plan.commit, args.app, plan.version)
+        verify_coverage(args.app / "infnotebook/resources", args.app / "songinfo.infdc")
         require(args.archive.name == ARCHIVE and not args.archive.exists(), "archive already exists or wrong name")
         require(args.app.name == ROOT, "incorrect app root")
         shutil.make_archive(str(args.archive.with_suffix("")), "zip", args.app.parent, args.app.name)
+        verify_archive_inputs(args.archive, ROOT, args.app / "songinfo.infdc")
         digest = package_digest(args.archive, plan.version)
         check_updater(args.archive, plan.version, digest)
         smoke(args.archive)

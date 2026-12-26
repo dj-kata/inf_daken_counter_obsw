@@ -74,6 +74,8 @@ jobs:
             node $_.FullName
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+      - name: Require complete recognition dictionaries
+        run: uv run --isolated --locked --python 3.12 python -B -m misc.release_inputs verify
       - name: Freeze Windows executable
         env:
           INFDC_BUILD_VERSION: ${{ steps.plan.outputs.version }}

@@ -143,6 +143,8 @@ class PackageTests(unittest.TestCase):
         self.assertEqual({p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()},
                          set(src.UPSTREAM_FILES))
         self.assertIn("infnotebook/resources", (dest/"resources.py").read_text())
+        for name, data in src.snapshot_bytes().items():
+            self.assertEqual((dest / "resources" / name).read_bytes(), data)
         with patch.object(src, "git", return_value=b"bad"):
             with self.assertRaises(ValueError):
                 src.prepare_upstream(Path("."), dest)
