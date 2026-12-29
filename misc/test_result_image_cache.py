@@ -3,6 +3,7 @@
 import ast
 import copy
 import datetime
+from dataclasses import dataclass
 import json
 import inspect
 from io import BytesIO
@@ -10,13 +11,14 @@ from pathlib import Path
 import tempfile
 from types import MethodType, SimpleNamespace
 import unittest
+import weakref
 from unittest.mock import Mock, patch
 import urllib.request
 
 from PIL import Image
 
 from src import performance as perf
-from src.classes import config_autosave_image, config_modify_rivalarea, detect_mode, result_side
+from src.classes import average_release, config_autosave_image, config_modify_rivalarea, detect_mode, result_side
 from src.config import Config
 from src.result import BpiDetail, DetailedResult
 from src.mobile_http_server import MobileScoreHTTPServer
@@ -220,9 +222,12 @@ class ResultImageCacheTests(unittest.TestCase):
                          DetailedResult=DetailedResult, OneResult=object, logger=Mock(),
                          QTimer=Mock(), copy=copy, threading=Mock(), get_title_with_chart=Mock(),
                          get_chart_name=lambda *args: 'SPA', escape_for_filename=lambda name: name)
-        import os
         import traceback
-        namespace.update(os=os, traceback=traceback)
+        request = next(node for node in tree.body if isinstance(node, ast.ClassDef)
+                       and node.name == 'ImageSaveRequest')
+        methods.insert(0, request)
+        namespace.update(average_release=average_release, traceback=traceback,
+                         dataclass=dataclass, Placement=Placement)
         exec(compile(ast.Module(body=methods, type_ignores=[]), 'notes_counter.pyw', 'exec'), namespace)
         self.methods = {name: namespace[name] for name in names}
         self.timer = namespace['QTimer']
@@ -384,6 +389,145 @@ class ResultImageCacheTests(unittest.TestCase):
         guard.start()
         self.addCleanup(guard.stop)
         return result, window, detail
+
+    def pending_fixture(self, mode=config_modify_rivalarea.invalid):
+        result, window, detail = self.bpi_fixture()
+        detail.result_side = result_side._1p
+        window.screen_reader.read_result_screen = lambda: detail
+        window.config.modify_rivalarea_mode = mode
+        from src.funcs import cut_rival_area, mosaic_other_rival_names, mosaic_rival_area
+        # モザイクの対象領域に1ピクセルだけ白い点を置く。
+        self.image.putpixel((1500, 400), (255, 255, 255))
+        ns = inspect.unwrap(self.save_image_method()).__globals__
+        ns.update(mosaic_rival_area=mosaic_rival_area, mosaic_other_rival_names=mosaic_other_rival_names,
+                  cut_rival_area=cut_rival_area, paste_rival_images=paste_rival_images)
+        return result, window, detail
+
+    def finish_pending(self, window, result, answer=42.5):
+        bpi = BpiDetail(answer, 'bpim2') if answer is not None else None
+        window.on_bpim2_fetch_finished(result, bpi, window._bpim2_fetch_key(result))
+
+    def test_pending_f6_keeps_mosaic_and_original_destination(self):
+        result, window, _ = self.pending_fixture(config_modify_rivalarea.mosaic)
+        window.save_image()
+        window.config.modify_rivalarea_mode = config_modify_rivalarea.invalid
+        window.config.effective_image_save_path = str(self.root / 'changed')
+        self.finish_pending(window, result)
+        with Image.open(result.image_path) as saved:
+            self.assertNotEqual(saved.getpixel((1500, 400)), (255, 255, 255))
+        self.assertEqual(Path(result.image_path).parent, self.root / 'results')
+        self.assertFalse((self.root / 'changed').exists())
+
+    def test_pending_cache_ignores_new_mosaic_on_failure(self):
+        result, window, detail = self.pending_fixture()
+        window.save_image(detailed_result=detail, cache_only=True)
+        window.config.modify_rivalarea_mode = config_modify_rivalarea.mosaic
+        self.finish_pending(window, result, None)
+        with Image.open(self.db._cached_result_image(result)) as saved:
+            self.assertEqual(saved.getpixel((1500, 400)), (255, 255, 255))
+        self.assertIsNone(result.image_path)
+
+    def test_pending_auto_cut_preserves_filename_and_side(self):
+        result, window, detail = self.pending_fixture(config_modify_rivalarea.cut)
+        window._save_current_image(detail)
+        window.config.modify_rivalarea_mode = config_modify_rivalarea.mosaic
+        detail.result_side = result_side._2p
+        self.finish_pending(window, result)
+        self.assertTrue(result.image_path.endswith('_cut1p.png'))
+        for path in [result.image_path, self.db._cached_result_image(result)]:
+            with Image.open(path) as saved:
+                self.assertEqual(saved.size, (1360, 1080))
+
+    def test_pending_statistics_keep_flags_and_play_data(self):
+        result, window, detail = self.pending_fixture()
+        window.config.enable_katate_difficulty_display = True
+        result.lane_layout = '1234567'
+        window._pending_average_release = [1]
+        window._save_current_image(detail)
+        window.config.write_statistics = False
+        window.config.enable_katate_difficulty_display = False
+        window.config.enable_sp11_difficulty_display = True
+        result.lane_layout = '7654321'
+        window._pending_average_release.append(2)
+        self.finish_pending(window, result)
+        writer = window.result_stats_writer.write_statistics
+        writer.assert_called_once()
+        kwargs = writer.call_args.kwargs
+        self.assertTrue(kwargs['enable_katate_difficulty_display'])
+        self.assertFalse(kwargs['enable_sp11_difficulty_display'])
+        self.assertEqual(kwargs['lane_layout'], '1234567')
+        self.assertEqual(kwargs['average_release'], [1])
+
+    def test_pending_rival_uses_original_match_after_edit_and_replacement(self):
+        result, window, _ = self.pending_fixture()
+        red = icon_png(Image.new('RGB', (40, 40), 'red'))
+        blue = icon_png(Image.new('RGB', (40, 40), 'blue'))
+        entry = SimpleNamespace(png=red)
+        window.rival_images = [entry]
+        ns = inspect.unwrap(self.save_image_method()).__globals__
+        ns['match_rival_images'] = lambda image, entries, side: [Placement(0, 0, entries[0].png)]
+        window.save_image()
+        entry.png = blue
+        window.rival_images = []
+        window.config.save_rival_images = False
+        self.finish_pending(window, result)
+        with Image.open(result.image_path) as saved:
+            self.assertEqual(saved.getpixel((58, 64)), (255, 0, 0))
+
+    def test_pending_timeout_keeps_settings_but_respects_cache_disable(self):
+        result, window, _ = self.pending_fixture(config_modify_rivalarea.mosaic)
+        window.save_image()
+        window.config.modify_rivalarea_mode = config_modify_rivalarea.invalid
+        window.config.effective_image_save_path = str(self.root / 'changed')
+        self.db.config.result_image_cache_enabled = False
+        self.timer.singleShot.call_args.args[1]()
+        self.assertEqual(Path(result.image_path).parent, self.root / 'results')
+        with Image.open(result.image_path) as saved:
+            self.assertNotEqual(saved.getpixel((1500, 400)), (255, 255, 255))
+        self.assertIsNone(self.db._cached_result_image(result))
+
+    def test_pending_flush_uses_original_settings_and_late_timer_is_harmless(self):
+        result, window, _ = self.pending_fixture(config_modify_rivalarea.cut)
+        window.save_image()
+        window.config.modify_rivalarea_mode = config_modify_rivalarea.invalid
+        window._closing = True
+        for finish in list(window._pending_images.values()):
+            finish(None)
+        self.assertTrue(result.image_path.endswith('_cut1p.png'))
+        window.result_database = Mock()
+        self.timer.singleShot.call_args.args[1]()
+        window.result_database.cache_result_image.assert_not_called()
+        window.result_database.save_image_path.assert_not_called()
+
+    def test_pending_timeout_after_storage_change_never_registers_old_image(self):
+        result, window, detail = self.pending_fixture()
+        window._save_current_image(detail)
+        window.config.selected_account_id = 2
+        window.config.effective_image_save_path = str(self.root / 'new_account')
+        window.result_database = Mock()
+        self.timer.singleShot.call_args.args[1]()
+        self.assertEqual(len(list((self.root / 'results').glob('*.png'))), 1)
+        self.assertFalse((self.root / 'new_account').exists())
+        window.result_database.cache_result_image.assert_not_called()
+        window.result_database.save_image_path.assert_not_called()
+
+    def test_pending_timer_releases_capture_after_response(self):
+        result, window, _ = self.pending_fixture()
+        refs = []
+        original_copy = self.image.copy
+
+        def capture_copy():
+            image = original_copy()
+            refs.append(weakref.ref(image))
+            return image
+
+        window.result_stats_writer.write_statistics = lambda image, **kwargs: image
+        with patch.object(self.image, 'copy', side_effect=capture_copy):
+            window.save_image()
+        self.assertIsNotNone(refs[0]())
+        self.finish_pending(window, result)
+        self.assertIsNone(refs[0]())
+        self.timer.singleShot.call_args.args[1]()
 
     def test_cache_and_repeated_f6_share_answer_and_keep_capture(self):
         result, window, detail = self.bpi_fixture()
