@@ -81,6 +81,59 @@ class ResultImageCacheTests(unittest.TestCase):
         self.assertEqual(len(self.db._mobile_saved_image_results()), 2)
         self.assertIsNotNone(self.db.generate_mobile_combined_result_image(['0-100', '1-200']))
 
+    def assert_cache_files(self, *timestamps):
+        self.assertEqual(set(self.db._result_image_cache), set(timestamps))
+        directory = Path(self.db._result_image_cache_dir.name)
+        self.assertEqual({p.name for p in directory.glob('*.png')},
+                         {f'{timestamp}.png' for timestamp in timestamps})
+
+    def test_unordered_limit_one(self):
+        self.db.config.result_image_cache_limit = 1
+        for timestamp in (101, 100):
+            self.db.cache_result_image(self.result(timestamp), self.image)
+        self.assert_cache_files(101)
+        self.assertIsNone(self.db.get_mobile_result_image_data(100))
+        self.assertIsNotNone(self.db.get_mobile_result_image_data(101))
+
+    def test_unordered_limit_two(self):
+        self.db.config.result_image_cache_limit = 2
+        for timestamp in (103, 101, 102):
+            self.db.cache_result_image(self.result(timestamp), self.image)
+        self.assert_cache_files(102, 103)
+
+    def test_unordered_unlimited_then_shrink(self):
+        self.db.config.result_image_cache_limit = 0
+        for timestamp in (105, 102, 101, 104, 103):
+            self.db.cache_result_image(self.result(timestamp), self.image)
+        self.assert_cache_files(101, 102, 103, 104, 105)
+        self.db.config.result_image_cache_limit = 2
+        self.db.trim_result_image_cache()
+        self.assert_cache_files(104, 105)
+
+    def test_unordered_same_timestamp_replaces_file(self):
+        self.db.config.result_image_cache_limit = 2
+        row = self.result(101)
+        self.db.cache_result_image(row, self.image)
+        self.db.cache_result_image(self.result(102), self.image)
+        self.db.cache_result_image(row, Image.new('RGB', (1, 1), 'red'))
+        self.assert_cache_files(101, 102)
+        with Image.open(self.db._cached_result_image(row)) as saved:
+            self.assertEqual(saved.getpixel((0, 0)), (255, 0, 0))
+        self.db.cache_result_image(self.result(103), self.image)
+        self.assert_cache_files(102, 103)
+
+    def test_unordered_late_auto_file_survives_immediate_eviction(self):
+        result, window, detail = self.bpi_fixture()
+        window._save_current_image(detail)
+        self.db.cache_result_image(self.result(101), self.image)
+        self.db.config.result_image_cache_limit = 1
+        self.db.trim_result_image_cache()
+        window.on_bpim2_fetch_finished(result, BpiDetail(0.0, 'bpim2'), window._bpim2_fetch_key(result))
+        with Image.open(result.image_path) as saved:
+            self.assertEqual(saved.size, self.image.size)
+        self.assert_cache_files(101)
+        self.assertEqual(self.db.get_mobile_result_image_path(100), Path(result.image_path))
+
     def test_300_full_hd_images_can_be_retained_then_limited_to_latest_100(self):
         for timestamp in range(1, 301):
             self.db.cache_result_image(self.result(timestamp), self.image)

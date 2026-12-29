@@ -29,7 +29,8 @@ import base64
 import csv
 import json
 import urllib.parse
-from collections import defaultdict, OrderedDict
+from collections import defaultdict
+from heapq import nsmallest
 from pathlib import Path
 from typing import Dict, List
 import copy
@@ -197,7 +198,7 @@ class ResultDatabase:
         self._mobile_api_lock = threading.RLock()
         # 一時画像のパスはresultsと分離し、playlogには永続化しない。
         self._result_image_cache_dir = tempfile.TemporaryDirectory(prefix="infdc-results-")
-        self._result_image_cache = OrderedDict()
+        self._result_image_cache = {}
         self._result_image_cache_lock = threading.RLock()
         self.app_start_time = int(datetime.datetime.now().timestamp())
 
@@ -2386,13 +2387,18 @@ class ResultDatabase:
 
     def trim_result_image_cache(self):
         """無効なら一時画像を全破棄。有効なら0は全件保持、それ以外は上限を適用。"""
-        enabled = bool(getattr(self.config, "result_image_cache_enabled", True))
-        limit = max(0, int(getattr(self.config, "result_image_cache_limit", 0)))
         with self._result_image_cache_lock:
-            while self._result_image_cache and (
-                not enabled or (limit and len(self._result_image_cache) > limit)
-            ):
-                _, path = self._result_image_cache.popitem(last=False)
+            cache = self._result_image_cache
+            if not getattr(self.config, "result_image_cache_enabled", True):
+                expired = list(cache)
+            else:
+                limit = max(0, int(getattr(self.config, "result_image_cache_limit", 0)))
+                if not limit or len(cache) <= limit:
+                    return
+                # BPIM2の応答順にかかわらず、プレー時刻の古いものから除外する。
+                expired = nsmallest(len(cache) - limit, cache)
+            for timestamp in expired:
+                path = cache.pop(timestamp)
                 try:
                     path.unlink(missing_ok=True)
                 except OSError:
