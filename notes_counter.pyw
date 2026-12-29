@@ -85,6 +85,8 @@ from src.theme import apply_application_theme, semantic_text_color
 
 from src.infnotebook_resources import update_and_reload
 
+PLAYBOOK_URL = "https://infinitas-playbook-beta.pages.dev"
+
 try:
     with open('version.txt', 'r') as f:
         tmp = f.readline()
@@ -406,6 +408,7 @@ class MainWindow(MainWindowUI):
         self._closing = False
         self._resource_stop = resource_stop if resource_stop is not None else threading.Event()
         self._shutdown_complete = False
+        self._playbook_open_attempted = False
         self._waiting_for_capture = False
         self._shutdown_pending = {}
         self._shutdown_pool = None
@@ -2370,11 +2373,18 @@ class MainWindow(MainWindowUI):
             except Exception:
                 logger.exception("終了時の%sに失敗", name)
 
+        def open_playbook():
+            if not webbrowser.open(PLAYBOOK_URL):
+                logger.warning("既定のブラウザでPLAYBOOKを開けませんでした")
+
         optional("OBS終了トリガー", self.execute_obs_triggers, "app_end")
         optional("ホットキー解除", self.remove_global_hotkeys)
         optional("ウィンドウ位置保存", self.save_window_geometry)
         if self.config.enable_autotweet:
             optional("ツイート", self.tweet)
+        if self.config.open_playbook_on_exit and not self._playbook_open_attempted:
+            self._playbook_open_attempted = True
+            optional("PLAYBOOK起動", open_playbook)
         if self.score_viewer is not None:
             optional("スコアビューワ終了", self.score_viewer.close)
 

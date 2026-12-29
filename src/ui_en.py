@@ -165,6 +165,8 @@ class UIText:
         direct_capture_all_monitors = 'Always capture all monitors without auto-detection'
         direct_capture_all_monitors_tip = 'Used by GDI direct capture. When off, all monitors are used automatically only if the target window needs them.'
         tweet_group = 'Tweet Function'
+        external_services_group = 'External Services'
+        open_playbook_on_exit = 'Open PLAYBOOK on exit'
         enable_autotweet = 'Enable auto-tweet on exit'
         enable_judge = 'Include judge data'
         enable_folder_updates = 'Show folder update count'
