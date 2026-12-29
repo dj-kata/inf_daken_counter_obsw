@@ -339,7 +339,13 @@ class ConfigDialog(QDialog):
         tweet_layout.addWidget(self.enable_folder_updates_check)
         
         layout.addWidget(tweet_group)
-        
+
+        external_services_group = QGroupBox(self.ui.feature.external_services_group)
+        external_services_layout = QVBoxLayout(external_services_group)
+        self.open_playbook_on_exit_check = QCheckBox(self.ui.feature.open_playbook_on_exit)
+        external_services_layout.addWidget(self.open_playbook_on_exit_check)
+        layout.addWidget(external_services_group)
+
         data_display_group = QGroupBox(self.ui.feature.data_display_group)
         data_display_layout = QFormLayout(data_display_group)
         self.autoload_offset_spin = QSpinBox()
@@ -1027,6 +1033,7 @@ class ConfigDialog(QDialog):
             self.config.include_prerelease_updates
         )
         self.enable_autotweet_check.setChecked(self.config.enable_autotweet)
+        self.open_playbook_on_exit_check.setChecked(self.config.open_playbook_on_exit)
         self.enable_judge_check.setChecked(self.config.enable_judge)
         self.enable_folder_updates_check.setChecked(self.config.enable_folder_updates)
         self.enable_music_select_score_import_check.setChecked(self.config.enable_music_select_score_import)
@@ -1183,6 +1190,7 @@ class ConfigDialog(QDialog):
             self.include_prerelease_updates_check.isChecked()
         )
         self.config.enable_autotweet = self.enable_autotweet_check.isChecked()
+        self.config.open_playbook_on_exit = self.open_playbook_on_exit_check.isChecked()
         self.config.enable_judge = self.enable_judge_check.isChecked()
         self.config.enable_folder_updates = self.enable_folder_updates_check.isChecked()
         self.config.enable_music_select_score_import = self.enable_music_select_score_import_check.isChecked()

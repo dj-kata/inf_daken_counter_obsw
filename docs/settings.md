@@ -78,6 +78,16 @@ OFFの場合も「ヘルプ」→「最新版に更新」から手動で確認�
 「判定部分を含める」「フォルダごとの更新数を表示」で、投稿文へ含める集計を選びます。
 初期値は判定部分がOFF、フォルダごとの更新数がONです。
 
+### 外部サービス
+
+「基本設定」→「追加設定」→「外部サービス」で「終了時にPLAYBOOKを開く」をONにすると、アプリ終了時に既定のブラウザで[PLAYBOOK](https://infinitas-playbook-beta.pages.dev)を開きます。初期値はOFFで、全アカウント共通です。
+
+自動ツイートとは個別に設定できます。両方をONにすると、投稿画面、PLAYBOOKの順に開きます。PLAYBOOKのURLにアカウント情報やスコアは含まれません。
+
+**English** — In **Configure → Additional Settings → External Services**, enable **Open PLAYBOOK on exit** to open PLAYBOOK in your default browser when you exit the app. The setting is off by default and applies to all accounts. You can set it independently of auto-tweet. If both are enabled, the tweet window opens first.
+
+![Additional Settings in English](images/settings-additional-en.png)
+
 ### データ表示設定
 
 「本日の成果に含めるオフセット」は、起動時刻の何時間前以降のリザルトを本日の成果へ含めるかを指定します。

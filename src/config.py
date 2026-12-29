@@ -37,8 +37,9 @@ class Config:
         self.enable_auto_update = True
         self.include_prerelease_updates = False
 
-        # ツイート機能関連
+        # ツイート機能・外部サービス
         self.enable_autotweet = False # 終了時の自動ツイート
+        self.open_playbook_on_exit = False
         self.enable_judge = False # 判定部分
         self.enable_folder_updates = True # フォルダごとの更新数表示
         self.enable_music_select_score_import = True # 選曲画面から自己ベストを取り込む
@@ -156,6 +157,7 @@ class Config:
                         "include_prerelease_updates", False
                     )
                     self.enable_autotweet = config_data.get("enable_autotweet", False)
+                    self.open_playbook_on_exit = config_data.get("open_playbook_on_exit", False) is True
                     self.enable_judge = config_data.get("enable_judge", True)
                     self.enable_folder_updates = config_data.get("enable_folder_updates", False)
                     self.enable_music_select_score_import = config_data.get("enable_music_select_score_import", True)
@@ -317,6 +319,7 @@ class Config:
             "enable_auto_update": self.enable_auto_update,
             "include_prerelease_updates": self.include_prerelease_updates,
             "enable_autotweet": self.enable_autotweet,
+            "open_playbook_on_exit": self.open_playbook_on_exit,
             "enable_judge": self.enable_judge,
             "enable_folder_updates": self.enable_folder_updates,
             "enable_music_select_score_import": self.enable_music_select_score_import,

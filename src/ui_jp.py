@@ -165,6 +165,8 @@ class UIText:
         direct_capture_all_monitors = '自動判定せずに常に全モニターを対象にする'
         direct_capture_all_monitors_tip = 'GDI方式の直接取得で使います。OFFの場合は、対象ウィンドウの位置から必要なときだけ自動で全モニターを対象にします。'
         tweet_group = 'ツイート機能'
+        external_services_group = '外部サービス'
+        open_playbook_on_exit = '終了時にPLAYBOOKを開く'
         enable_autotweet = '終了時の自動ツイートを有効にする'
         enable_judge = '判定部分を含める'
         enable_folder_updates = 'フォルダごとの更新数を表示'
