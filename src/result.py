@@ -560,7 +560,8 @@ class DetailedResult():
             )
         return None
 
-    def _get_bpim2_bpi_detail(self) -> Optional[BpiDetail]:
+    def bpim2_query(self) -> Optional[tuple[str, str, int]]:
+        """取得対象の判定とキャッシュキーの生成だけを行う。"""
         try:
             if not (self.result and self.result.score is not None):
                 return None
@@ -587,7 +588,19 @@ class DetailedResult():
                      or self.result.title)
             if not title:
                 return None
-            return _fetch_bpim2_bpi(title, diff_name, score)
+            return title, diff_name, score
+        except Exception:
+            logger.debug("BPIM2取得対象の判定エラー", exc_info=True)
+            return None
+
+    @staticmethod
+    def cached_bpim2(query: tuple[str, str, int]) -> Optional[BpiDetail]:
+        return _BPIM2_POSITIVE_CACHE.get(query)
+
+    def _get_bpim2_bpi_detail(self) -> Optional[BpiDetail]:
+        try:
+            query = self.bpim2_query()
+            return _fetch_bpim2_bpi(*query) if query else None
         except Exception as e:
             logger.debug(f"BPIM2 BPI取得エラー ({self.result.title}): {e}")
             return None
