@@ -1,13 +1,14 @@
 """Run with: .codex-venv/bin/python -B -m unittest misc.test_result_image_cache"""
 
 import ast
+import copy
 import datetime
 import json
 import inspect
 from io import BytesIO
 from pathlib import Path
 import tempfile
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 import urllib.request
@@ -17,6 +18,7 @@ from PIL import Image
 from src import performance as perf
 from src.classes import config_autosave_image, config_modify_rivalarea, detect_mode, result_side
 from src.config import Config
+from src.result import BpiDetail, DetailedResult
 from src.mobile_http_server import MobileScoreHTTPServer
 from src.result_database import ResultDatabase
 from src.result_rival_images import Placement, icon_png, paste_rival_images
@@ -150,20 +152,28 @@ class ResultImageCacheTests(unittest.TestCase):
             self.assertEqual(response.read(), saved.read_bytes())
 
     def save_image_method(self):
+        if hasattr(self, 'methods'):
+            return self.methods['save_image']
         # Run the actual save routine without importing Windows capture or Qt.
         tree = ast.parse(Path('notes_counter.pyw').read_text(encoding='utf-8'))
         window = next(node for node in tree.body if isinstance(node, ast.ClassDef)
                       and node.name == 'MainWindow')
-        method = next(node for node in window.body if isinstance(node, ast.FunctionDef)
-                      and node.name == 'save_image')
+        names = {'save_image', '_wait_for_image_bpi', '_write_image', '_bpim2_fetch_key', 'fetch_bpim2_async',
+                 'on_bpim2_fetch_finished', '_save_current_image'}
+        methods = [node for node in window.body if isinstance(node, ast.FunctionDef)
+                   and node.name in names]
         namespace = dict(perf=perf, datetime=datetime, Path=Path, config_autosave_image=config_autosave_image,
                          config_modify_rivalarea=config_modify_rivalarea,
-                         DetailedResult=object, logger=Mock(),
+                         DetailedResult=DetailedResult, OneResult=object, logger=Mock(),
+                         QTimer=Mock(), copy=copy, threading=Mock(), get_title_with_chart=Mock(),
                          get_chart_name=lambda *args: 'SPA', escape_for_filename=lambda name: name)
         import os
         import traceback
         namespace.update(os=os, traceback=traceback)
-        exec(compile(ast.Module(body=[method], type_ignores=[]), 'notes_counter.pyw', 'exec'), namespace)
+        exec(compile(ast.Module(body=methods, type_ignores=[]), 'notes_counter.pyw', 'exec'), namespace)
+        self.methods = {name: namespace[name] for name in names}
+        self.timer = namespace['QTimer']
+        self.thread = namespace['threading'].Thread
         return namespace['save_image']
 
     def save_fixture(self, updated=False):
@@ -185,7 +195,16 @@ class ResultImageCacheTests(unittest.TestCase):
                                  screen_reader=SimpleNamespace(screen=SimpleNamespace(original=self.image),
                                                                is_result=lambda: True),
                                  _apply_lane_layout_to_result=Mock(), statusBar=lambda: Mock())
-        return result, window, SimpleNamespace(result=result)
+        self.save_image_method()
+        for name, method in self.methods.items():
+            setattr(window, name, MethodType(method, window))
+        window._pending_images = {}
+        window._bpim2_requests = {}
+        window._closing = False
+        window._store_bpim2 = Mock()
+        window.config.selected_account_id = 1
+        window.statusBar = Mock()
+        return result, window, SimpleNamespace(result=result, bpim2_query=lambda: None)
 
     def test_no_update_is_retained_without_permanent_file(self):
         result, window, detail = self.save_fixture()
@@ -260,9 +279,8 @@ class ResultImageCacheTests(unittest.TestCase):
             self.assertTrue(self.save_image_method()(window, detailed_result=detail))
         self.assertTrue(Path(result.image_path).is_file())
 
-    def test_statistics_never_fetch_bpim2_for_cache_or_file(self):
+    def test_saved_bpim2_needs_no_fetch_for_cache_or_file(self):
         from src.classes import play_style, difficulty
-        from src.result import DetailedResult
         save = self.save_image_method()
         for enabled in (True, False):
             for cache_only in (True, False):
@@ -272,6 +290,7 @@ class ResultImageCacheTests(unittest.TestCase):
                     result.difficulty = difficulty.another
                     result.notes = 1000
                     detail = DetailedResult(None, result, level=12)
+                    result.bpim2 = 12.5
                     window.config.write_statistics = enabled
                     window.config.enable_sp11_difficulty_display = False
                     window.config.enable_katate_difficulty_display = False
@@ -281,8 +300,118 @@ class ResultImageCacheTests(unittest.TestCase):
                         self.assertEqual(save(window, detailed_result=detail, cache_only=cache_only),
                                          not cache_only)
                         fetch.assert_not_called()
+                    self.thread.assert_not_called()
                     self.assertEqual(writer.call_count, int(enabled))
+                    if enabled:
+                        self.assertEqual(writer.call_args.kwargs['bpi'], 12.5)
                     self.assertTrue(self.db._cached_result_image(result).is_file())
+
+    def bpi_fixture(self):
+        from src.classes import play_style, difficulty
+        result, window, _ = self.save_fixture(updated=True)
+        result.play_style = play_style.sp
+        result.difficulty = difficulty.another
+        result.notes = 1000
+        result.id = 1
+        detail = DetailedResult(None, result, level=12)
+        window.config.write_statistics = True
+        window.config.enable_sp11_difficulty_display = False
+        window.config.enable_katate_difficulty_display = False
+        window.result_stats_writer = Mock()
+        window.result_stats_writer.write_statistics.side_effect = lambda image, **kwargs: image
+
+        def read():
+            manual = copy.copy(result)
+            manual.timestamp += 1
+            manual.id = None
+            return DetailedResult(None, manual, level=12)
+
+        window.screen_reader.read_result_screen = read
+        guard = patch.object(self.db, 'save')
+        guard.start()
+        self.addCleanup(guard.stop)
+        return result, window, detail
+
+    def test_cache_and_repeated_f6_share_answer_and_keep_capture(self):
+        result, window, detail = self.bpi_fixture()
+        window.config.autosave_image_mode = config_autosave_image.invalid
+        window.fetch_bpim2_async(detail)
+        window._save_current_image(detail)
+        status = window.statusBar().showMessage
+        status.assert_not_called()
+        window.save_image()
+        window.save_image()
+        self.thread.assert_called_once()
+        self.assertIn('BPI取得中', status.call_args.args[0])
+        self.assertIsNone(self.db._cached_result_image(result))
+        self.image.paste('black', (0, 0, 1920, 1080))
+        window.screen_reader.is_result = lambda: False
+        answer = BpiDetail(value=42.5, source='bpim2')
+        window.on_bpim2_fetch_finished(result, answer, window._bpim2_fetch_key(result))
+        for call in self.timer.singleShot.call_args_list:
+            call.args[1]()
+        writer = window.result_stats_writer.write_statistics
+        self.assertEqual(writer.call_count, 2)
+        for call in writer.call_args_list:
+            self.assertEqual(call.kwargs['bpi'], 42.5)
+            self.assertEqual(call.kwargs['bpi_label'], 'BPIM2')
+        files = list((self.root / 'results').glob('*.png'))
+        self.assertEqual(len(files), 1)
+        for path in [self.db._cached_result_image(result), files[0]]:
+            with Image.open(path) as saved:
+                self.assertEqual(saved.getpixel((0, 0)), (30, 60, 90))
+        self.assertFalse(window._pending_images)
+        self.assertIn('保存しました', status.call_args.args[0])
+
+    def test_auto_file_waits_and_manual_reuses_cached_bpi(self):
+        result, window, detail = self.bpi_fixture()
+        window._save_current_image(detail)
+        self.assertIsNone(result.image_path)
+        answer = BpiDetail(value=0.0, source='bpim2')
+        window.on_bpim2_fetch_finished(result, answer, window._bpim2_fetch_key(result))
+        self.assertTrue(Path(result.image_path).is_file())
+        with patch.dict('src.result._BPIM2_POSITIVE_CACHE', {detail.bpim2_query(): answer}):
+            self.assertTrue(window.save_image())
+        self.thread.assert_called_once()
+        self.assertEqual([c.kwargs['bpi'] for c in
+                          window.result_stats_writer.write_statistics.call_args_list], [0.0, 0.0])
+
+    def test_f6_before_registration_does_not_lose_db_update_or_mix_scores(self):
+        result, window, detail = self.bpi_fixture()
+        other = copy.copy(result)
+        other.id = 2
+        other.score += 10
+        window.fetch_bpim2_async(DetailedResult(None, other, level=12))
+        window.save_image()
+        window.fetch_bpim2_async(detail)
+        window.on_bpim2_fetch_finished(other, BpiDetail(1, 'bpim2'), window._bpim2_fetch_key(other))
+        window.result_stats_writer.write_statistics.assert_not_called()
+        answer = BpiDetail(42.5, 'bpim2')
+        window.on_bpim2_fetch_finished(result, answer, window._bpim2_fetch_key(result))
+        self.assertEqual([c.args[0].id for c in window._store_bpim2.call_args_list],
+                         [other.id, result.id])
+        self.assertEqual(window.result_stats_writer.write_statistics.call_args.kwargs['bpi'], 42.5)
+
+    def test_manual_timeout_uses_local_once_and_ignores_late_answer(self):
+        result, window, detail = self.bpi_fixture()
+        window.save_image()
+        with patch.object(DetailedResult, '_get_local_bpi', return_value=7.5):
+            self.timer.singleShot.call_args.args[1]()
+        self.assertIn('代替情報', window.statusBar().showMessage.call_args.args[0])
+        window.on_bpim2_fetch_finished(result, BpiDetail(42.5, 'bpim2'), window._bpim2_fetch_key(result))
+        writer = window.result_stats_writer.write_statistics
+        writer.assert_called_once()
+        self.assertEqual(writer.call_args.kwargs['bpi'], 7.5)
+
+    def test_manual_failed_fetch_and_statistics_disabled(self):
+        result, window, detail = self.bpi_fixture()
+        window.save_image()
+        window.on_bpim2_fetch_finished(result, None, window._bpim2_fetch_key(result))
+        self.assertIn('代替情報', window.statusBar().showMessage.call_args.args[0])
+        self.assertIsNone(window.result_stats_writer.write_statistics.call_args.kwargs['bpi'])
+        window.config.write_statistics = False
+        self.assertTrue(window.save_image())
+        self.thread.assert_called_once()
 
     def test_statistics_failure_falls_back_to_image_without_statistics(self):
         result, window, detail = self.save_fixture()
