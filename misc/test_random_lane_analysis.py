@@ -1,6 +1,7 @@
 """Run: .codex-venv/bin/python -B -m unittest misc.test_random_lane_analysis."""
 
 import ast
+from contextlib import closing
 import itertools
 from pathlib import Path
 import tempfile
@@ -482,12 +483,12 @@ class RandomLaneIntegrationTests(unittest.TestCase):
         import sqlite3
         self.save_chart()
         key = self.analysis.chart_key
-        with sqlite3.connect(self.analysis.db_path) as conn:
+        with closing(sqlite3.connect(self.analysis.db_path)) as conn, conn:
             conn.execute('UPDATE normal_charts SET data_version=5 WHERE chart_key=?', (key,))
         self.assertIsNone(self.analysis._load_chart(key))
         self.start('MIRROR')
         self.assertEqual(self.analysis.mode, 'record')
-        with sqlite3.connect(self.analysis.db_path) as conn:
+        with closing(sqlite3.connect(self.analysis.db_path)) as conn, conn:
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM normal_charts').fetchone()[0], 1)
 
     def test_config_round_trip_and_invalid_side_fallback(self):

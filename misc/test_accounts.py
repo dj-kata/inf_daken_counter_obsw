@@ -53,8 +53,8 @@ class AccountConfigTests(unittest.TestCase):
         self.assertTrue(config.select_account("second"))
         self.assertEqual(config.rivals[0]["name"], "SECOND")
         self.assertEqual(config.effective_image_save_path, "second-images")
-        self.assertEqual(config.account_playlog_path(), "accounts/second/playlog.infdc")
-        self.assertEqual(config.account_database_path(), "accounts/second/daken_counter.db")
+        self.assertEqual(Path(config.account_playlog_path()), Path("accounts/second/playlog.infdc"))
+        self.assertEqual(Path(config.account_database_path()), Path("accounts/second/daken_counter.db"))
         config.save_config()
 
         loaded = Config(str(self.config_path))

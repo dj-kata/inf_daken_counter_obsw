@@ -34,7 +34,7 @@ class WebEngineRuntimeTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.bundle = Path(directory.name) / 'application with spaces'
+        self.bundle = Path(directory.name).resolve() / 'application with spaces'
         self.qt = self.bundle / 'lib' / 'PySide6'
         self.files = [self.qt / 'QtWebEngineProcess.exe',
                       self.qt / 'translations/qtwebengine_locales/en-US.pak'] + [

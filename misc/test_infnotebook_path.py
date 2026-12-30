@@ -30,7 +30,7 @@ class InfNotebookPathTests(unittest.TestCase):
             code = """
 from pathlib import Path
 import sys
-app = Path(sys.argv[1])
+app = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(app))
 sys.path.insert(0, str(app / "library.zip"))
 if sys.argv[2] == "True":

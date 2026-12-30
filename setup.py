@@ -241,7 +241,7 @@ executables = [
 # セットアップ
 setup(
     name="INFINITAS_daken_counter",
-    version="1.0.0",
+    version=os.environ.get("INFDC_BUILD_VERSION", "1.0.0"),
     description="OBS連携による自動リザルト保存アプリケーション",
     options={
         "build_exe": build_exe_options,

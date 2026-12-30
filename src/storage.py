@@ -12,9 +12,16 @@ from threading import Thread
 from src.logger import get_logger
 logger = get_logger(__name__)
 
-import sys
+import os
 from src.credentials_loader import load_service_account_info
-service_account_info = load_service_account_info()
+
+# A public distribution must not contain a GCS service-account private key.
+# Existing local developer credentials remain supported; a credential-free
+# install uses its bundled recognition resources without cloud updates.
+try:
+    service_account_info = load_service_account_info()
+except FileNotFoundError:
+    service_account_info = None
 from src.infnotebook_path import prefer_infnotebook
 
 prefer_infnotebook()
@@ -67,11 +74,19 @@ class StorageAccessor():
         if self.client is not None:
             return
 
-        if service_account_info is None:
-            logger.info('no define service_account_info')
+        try:
+            if service_account_info is not None:
+                self.client = storage.Client.from_service_account_info(service_account_info)
+            elif os.environ.get('GOOGLE_APPLICATION_CREDENTIALS'):
+                # Explicitly provisioned local key; never bundled by CI.
+                self.client = storage.Client.from_service_account_json(
+                    os.environ['GOOGLE_APPLICATION_CREDENTIALS'])
+            else:
+                return
+        except Exception as exc:
+            # Do not log key data or the contents of a local credential file.
+            logger.warning('Cloud resource authentication unavailable (%s)', type(exc).__name__)
             return
-
-        self.client = storage.Client.from_service_account_info(service_account_info)
         logger.debug('connect client')
 
     def _get_bucket(self, name: str):
